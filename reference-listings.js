@@ -21,7 +21,7 @@ function listingUrl(input) {
 }
 
 // Shared by clipboard import and the bookmark used on the listing page.
-function listingValues(title, text) {
+function listingValues(title, text, usePublishedPrice = false) {
   const lines = String(text || '').split(/\n/).map(line => line.trim()).filter(Boolean);
   const labelled = label => {
     const match = lines.findIndex(line => new RegExp(`^(${label})\\s*(:|$)`, 'iu').test(line));
@@ -32,7 +32,19 @@ function listingValues(title, text) {
   };
   const currency = /(?:\d[\d.,]*\s*(?:tỷ(?:\s+\d{1,3}(?:\s*(?:triệu|tr))?)?|triệu|tr|nghìn|ngàn|đồng|VNĐ|đ)(?![\p{L}\p{N}])(?:\s*\/\s*(?:m[²2]|tháng|năm|lô))?|thỏa thuận)/iu;
   const dimension = /\d[\d.,]*\s*m[²2](?![\p{L}\p{N}])/iu;
-  const price = (labelled('mức giá|giá(?: bán| thuê| rao)?') || title).match(currency)?.[0] || '';
+  const officialPrice = label => {
+    const pattern = new RegExp(`^${label}(?:\\s*:\\s*|\\s+(?=\\d|thỏa thuận)|$)`, 'iu');
+    for (const [index, line] of lines.entries()) {
+      if (!pattern.test(line)) continue;
+      const value = line.replace(pattern, '') || lines[index + 1] || '';
+      const match = value.match(currency);
+      if (match?.index === 0) return match[0];
+    }
+    return '';
+  };
+  const price = usePublishedPrice
+    ? officialPrice('khoảng giá') || officialPrice('mức giá')
+    : (labelled('mức giá|giá(?: bán| thuê| rao)?') || title).match(currency)?.[0] || '';
   const areaLabel = labelled('diện tích(?: đất| sử dụng| sàn)?');
   const area = /^\d[\d.,]*$/.test(areaLabel) ? areaLabel : (areaLabel || title).match(dimension)?.[0] || '';
   return {
@@ -47,13 +59,14 @@ function listingValues(title, text) {
 }
 
 function bookmarkReadListing(destination, domains, readValues) {
-  if (!domains.includes(location.hostname.replace(/^www\./, '')) || location.pathname === '/') {
+  const host = location.hostname.replace(/^www\./, '');
+  if (!domains.includes(host) || location.pathname === '/') {
     alert('Hãy mở một tin riêng lẻ trên website bất động sản được hỗ trợ.');
     return;
   }
   const content = document.querySelector('main') || document.body;
   const title = content.querySelector('h1')?.innerText || document.querySelector('meta[property="og:title"]')?.content || document.title;
-  const values = readValues(title, content.innerText.slice(0, 60000));
+  const values = readValues(title, content.innerText.slice(0, 60000), host === 'batdongsan.com.vn');
   const source = new URL(location.href);
   source.hash = '';
   location.assign(destination + '#nhap-tin=' + encodeURIComponent(JSON.stringify({...values, source: source.href})));
@@ -101,6 +114,7 @@ function referenceListings() {
     <details><summary>Lấy thông tin từ trang đang mở</summary>
       <p>Trên máy tính, kéo nút dưới đây lên thanh dấu trang. Mở một tin trên Batdongsan.com.vn, Nhà Tốt, Chợ Tốt, Muaban.net hoặc Alonhadat, rồi bấm dấu trang đó để xem trước.</p>
       <a class="link" href="${esc(bookmark)}" onclick="event.preventDefault()">Lấy tin vào Kho Hàng</a>
+      <p class="muted">Nếu đã lưu dấu trang trước khi có bản sửa giá Batdongsan.com.vn, hãy thay bằng dấu trang ở đây.</p>
     </details>
     ${rows ? `<div class="scroll"><table><thead><tr><th>Tin nguồn</th><th>Khu vực</th><th>Giá rao</th><th>Diện tích (m²)</th><th>Thao tác</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Chưa có tin tham khảo.</p>'}
   </section>`;
@@ -117,7 +131,8 @@ function prepareReferenceListing() {
     }
     const text = values.text.slice(0, 60000).trim();
     const title = text.split(/\r?\n/, 1)[0];
-    const draft = {...listingValues(title, text), source};
+    const host = new URL(source).hostname.replace(/^www\./, '');
+    const draft = {...listingValues(title, text, host === 'batdongsan.com.vn'), source};
     $('dlg').close();
     editReferenceListing(draft);
     return false;
