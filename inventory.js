@@ -1,14 +1,11 @@
 const propertySections = [
   ['Thông tin chung', [
-    ['name', 'Tên sản phẩm'], ['region', 'Khu vực (dữ liệu cũ)'],
-    ['type', 'Loại', ['Nhà', 'Đất', 'Căn hộ', 'Nhà xưởng']],
+    ['name', 'Tên sản phẩm'], ['type', 'Loại bất động sản', propertyTypes],
     ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']],
   ]],
   ['Địa chỉ', [
-    ['province', 'Tỉnh / thành phố hiện tại'], ['ward', 'Phường / xã / đặc khu hiện tại'],
-    ['street', 'Tên đường dùng để đăng tin'], ['address', 'Địa chỉ đầy đủ (nội bộ)'],
-    ['oldProvince', 'Tỉnh / thành phố cũ'], ['oldDistrict', 'Quận / huyện / TP thuộc tỉnh cũ'],
-    ['oldWard', 'Phường / xã cũ'], ['map', 'Link Google Maps (nội bộ)', 'url'],
+    ['street', 'Tên đường dùng để đăng tin'], ['address', 'Số nhà, đường / ấp, khu phố (nội bộ)'],
+    ['map', 'Link Google Maps (nội bộ)', 'url'],
   ]],
   ['Thửa đất và diện tích', [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
@@ -18,7 +15,7 @@ const propertySections = [
     ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
   ['Pháp lý và quy hoạch', [
-    ['legal', 'Pháp lý'], ['planning', 'Thông tin quy hoạch', 'textarea'],
+    ['legal', 'Pháp lý', legalTypes], ['planning', 'Thông tin quy hoạch', 'textarea'],
   ]],
   ['Đường và công năng', [
     ['road', 'Đường tiếp cận'], ['roadWidth', 'Bề rộng đường / hẻm (m)', 'number'],
@@ -30,7 +27,7 @@ const propertySections = [
     ['photos', 'Link thư mục ảnh nội bộ', 'url'], ['notes', 'Ghi chú nội bộ', 'textarea'],
   ]],
   ['Giá và hoa hồng', [
-    ['price', 'Giá đăng (tỷ đồng)', 'number'], ['minimumPrice', 'Giá chốt tối thiểu nội bộ (tỷ đồng)', 'number'],
+    ['priceVnd', 'Giá đăng (VNĐ)', 'number'], ['minimumPriceVnd', 'Giá chốt tối thiểu nội bộ (VNĐ)', 'number'],
     ['commission', 'Hoa hồng (%)', 'number'], ['commissionAmount', 'Hoa hồng cố định (VNĐ)', 'number'],
   ]],
   ['Nội dung đăng VDBS', [
@@ -56,16 +53,28 @@ function propertyField(property, [key, label, kind]) {
 function editProp(id) {
   if (!user || busy) return;
   const property = db.properties.find(item => item.id === id);
-  const values = property || {type: 'Nhà', status: 'Đang bán'};
+  const values = property ? {...property, type: propertyType(property.type), legal: legalType(property.legal),
+    priceVnd: propertyPriceVnd(property), minimumPriceVnd: propertyPriceVnd(property, 'minimumPrice')}
+    : {status: 'Đang bán'};
   const groups = propertySections.map(([title, fields]) => {
-    return `<fieldset class="property-fields"><legend>${title}</legend>${fields.map(spec => propertyField(values, spec)).join('')}</fieldset>`;
+    const address = title === 'Địa chỉ' ? locationFields(values) : '';
+    return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}</fieldset>`;
   }).join('');
   modal('Thông tin bất động sản', groups, values => {
     values.name = values.name.trim();
-    if (!values.name || !(Number(values.area) > 0) || !(Number(values.price) > 0)) {
-      alert('Nhập tên, diện tích chính và giá đăng lớn hơn 0.');
+    const priceVnd = validVnd(values.priceVnd);
+    const minimumPriceVnd = validVnd(values.minimumPriceVnd);
+    if (!values.name || !(Number(values.area) > 0) || !priceVnd || (values.minimumPriceVnd && minimumPriceVnd === null)) {
+      alert('Nhập tên, diện tích chính và giá đăng hợp lệ bằng số nguyên VNĐ.');
       return false;
     }
+    if (!normalizeLocation(values)) return false;
+    if (property?.ward && values.ward !== property.ward && !property.legacyWard) values.legacyWard = property.ward;
+    if (!values.type && property?.type && !propertyType(property.type)) delete values.type;
+    if (!values.legal && property?.legal && !legalType(property.legal)) delete values.legal;
+    // Keep the former billion-denominated keys readable by an older installation.
+    Object.assign(values, {priceVnd, minimumPriceVnd, price: priceVnd / 1_000_000_000,
+      minimumPrice: minimumPriceVnd === null ? '' : minimumPriceVnd / 1_000_000_000});
     if (values.landArea && values.residentialArea && Number(values.residentialArea) > Number(values.landArea)) {
       alert('Diện tích thổ cư phải nhỏ hơn hoặc bằng diện tích đất.');
       return false;
@@ -76,14 +85,46 @@ function editProp(id) {
   });
 }
 
-function propertyLocation(property) {
-  const current = [property.ward, property.province].filter(Boolean).join(', ');
-  const old = [property.oldWard, property.oldDistrict, property.oldProvince].filter(Boolean).join(', ');
-  return current || old || property.region || '';
-}
-
 function searchProperty(property, query) {
   const keys = ['id', 'name', 'region', 'address', 'province', 'ward', 'street', 'oldProvince', 'oldDistrict', 'oldWard', 'mapSheet', 'parcel'];
-  const text = keys.map(key => property[key] ?? '').join(' ').toLowerCase();
-  return query.toLowerCase().trim().split(/\s+/).every(word => text.includes(word));
+  const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
+  return lookupKey(query).split(/\s+/).every(word => text.includes(word));
+}
+
+function customerFields(property) {
+  return [
+    ['Tiêu đề', property.listingTitle], ['Loại bất động sản', propertyType(property.type)],
+    ['Khu vực', propertyLocation(property)], ['Giá rao', formatVnd(propertyPriceVnd(property))],
+    ['Diện tích đăng tin', property.area && `${property.area} m²`],
+    ['Diện tích đất', property.landArea && `${property.landArea} m²`],
+    ['Diện tích sàn', property.floorArea && `${property.floorArea} m²`],
+    ['Hướng', ['Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam'].find(value => value === property.direction)],
+    ['Pháp lý', legalType(property.legal)],
+    ['Bài viết đăng tin', property.listingContent, false],
+  ].filter(([, value]) => String(value ?? '').trim());
+}
+
+function exportForCustomerAt(index) {
+  if (!user || busy) return;
+  const property = db.properties[index];
+  if (!property) return;
+  const fields = customerFields(property);
+  const choices = fields.map(([label, , selected = true], fieldIndex) => `<label class="export-choice">
+    <input type="checkbox" name="customer-field-${fieldIndex}" ${selected ? 'checked' : ''}> ${label}
+  </label>`).join('');
+  const summary = values => fields.filter((_, fieldIndex) => values[`customer-field-${fieldIndex}`] === 'on')
+    .map(([label, value]) => `${label}: ${value}`).join('\n');
+  modal('Xuất thông tin gửi khách', `<fieldset><legend>Thông tin gửi khách</legend>${choices}</fieldset>
+    <label>Xem trước<textarea id="customer-preview" rows="9" readonly></textarea></label>`, values => {
+    const content = summary(values);
+    if (!content) {
+      alert('Chọn ít nhất một mục để xuất.');
+      return false;
+    }
+    downloadFile(['\ufeff', content], 'text/plain;charset=utf-8', `Thong-tin-bat-dong-san-${today()}.txt`);
+  }, 'Tải tệp văn bản');
+  const form = $('dlg').querySelector('form');
+  const updatePreview = () => {$('customer-preview').value = summary(Object.fromEntries(new FormData(form)));};
+  form.onchange = updatePreview;
+  updatePreview();
 }
