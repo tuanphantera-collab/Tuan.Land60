@@ -1,25 +1,24 @@
 const vdbsHeaders = ['', '', 'Quận/Huyện', 'Xã/Phường', 'Đường phố', 'Diện tích (m²)', 'Số tầng',
   'Giá', 'Tiêu đề', 'Nội dung', 'Điện thoại đăng tin', 'Ảnh', 'Chiều dài (m)', 'Chiều rộng (m)'];
-const vdbsPriceUnits = ['Triệu/m²', 'Triệu đồng', 'Tỷ đồng'];
+const vdbsPriceUnits = ['Triệu/m²', 'Triệu đồng', 'Tỷ đồng', 'VNĐ'];
 
 function optionalNumber(value) {
   const parsed = Number(value);
   return value != null && String(value).trim() && Number.isFinite(parsed) && parsed >= 0 ? parsed : '';
 }
 
-function vdbsRow(property, unit, addressMode) {
+function vdbsRow(property, unit) {
   const title = String(property.listingTitle ?? '').trim();
   const content = String(property.listingContent ?? '').trim();
   const area = optionalNumber(property.area);
-  const price = optionalNumber(property.price);
+  const price = propertyPriceVnd(property);
   if (!title || !content || !area || !price) return null;
 
-  const exportPrice = unit === 'Triệu/m²' ? Number((price / area * 1000).toFixed(6))
-    : unit === 'Triệu đồng' ? Number((price * 1000).toFixed(6)) : price;
+  const exportPrice = unit === 'Triệu/m²' ? Number((price / area / 1_000_000).toFixed(6))
+    : unit === 'Triệu đồng' ? price / 1_000_000 : unit === 'Tỷ đồng' ? price / 1_000_000_000 : price;
   if (!Number.isFinite(exportPrice) || exportPrice <= 0) return null;
 
-  const current = addressMode === 'current';
-  return ['', '', current ? '' : property.oldDistrict, current ? property.ward : property.oldWard,
+  return ['', '', '', savedLocation(property).ward,
     property.street, area, optionalNumber(property.floors), exportPrice, title, content,
     property.listingPhone, property.listingPhotos, optionalNumber(property.length), optionalNumber(property.width)];
 }
@@ -31,12 +30,8 @@ function exportVdbs() {
     <input type="checkbox" name="product-${index}"> ${esc(property.name)} · ${esc(property.id)}
   </label>`).join('');
   modal('Xuất Excel VDBS', `
-    <label>Địa danh trong file<select name="addressMode">
-      <option value="old">Địa danh cũ (quận/huyện và phường/xã)</option>
-      <option value="current">Địa danh hai cấp (cột quận/huyện để trống)</option>
-    </select></label>
     ${sel('unit', 'Đơn vị giá dùng khi nạp VDBS', vdbsPriceUnits, vdbsPriceUnits[0])}
-    <p class="muted">Khi nạp vào VDBS, chọn tỉnh/thành và đơn vị giá tương ứng, worksheet 1, từ dòng 3. Kiểm tra nội dung, điện thoại và ảnh đăng tin trước khi chia sẻ file.</p>
+    <p class="muted">Chọn tỉnh/thành và đơn vị giá tương ứng khi nạp VDBS, worksheet 1, từ dòng 3. Cột C để trống, cột D ghi xã/phường hiện hành.</p>
     <fieldset><legend>Sản phẩm xuất</legend><div class="export-choices">${choices}</div></fieldset>
   `, values => {
     const selected = db.properties.filter((_, index) => values[`product-${index}`] === 'on');
@@ -44,13 +39,12 @@ function exportVdbs() {
       alert('Chọn ít nhất một sản phẩm.');
       return false;
     }
-    const provinceKey = values.addressMode === 'current' ? 'province' : 'oldProvince';
-    const provinces = new Set(selected.map(property => String(property[provinceKey] ?? '').trim().toLowerCase()).filter(Boolean));
+    const provinces = new Set(selected.map(property => lookupKey(savedLocation(property).province)));
     if (provinces.size > 1) {
       alert('Mỗi file VDBS dùng chung một tỉnh/thành. Hãy chọn lại sản phẩm theo tỉnh/thành.');
       return false;
     }
-    const rows = selected.map(property => vdbsRow(property, values.unit, values.addressMode));
+    const rows = selected.map(property => vdbsRow(property, values.unit));
     const incomplete = selected.filter((_, index) => !rows[index]);
     if (incomplete.length) {
       alert('Bổ sung tiêu đề, nội dung, diện tích chính và giá đăng hợp lệ cho: ' + incomplete.map(property => property.name).join(', '));
