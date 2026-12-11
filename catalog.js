@@ -17,7 +17,7 @@ const dongNaiCommunes = [
   'Xuân Hòa', 'Xuân Phú', 'Xuân Quế', 'Xuân Thành',
 ].map(name => 'Xã ' + name);
 const dongNaiUnits = [...dongNaiWards, ...dongNaiCommunes];
-const propertyTypes = ['', 'Nhà ở', 'Đất', 'Kho xưởng', 'Trang trại'];
+const propertyTypes = ['', 'Đất', 'Nhà', 'Kho xưởng', 'Chung cư'];
 const legalTypes = ['', 'Sổ riêng', 'Sổ chung', 'Giấy tay', 'Hợp đồng mua bán (HĐMB)'];
 
 function lookupKey(value) {
@@ -75,10 +75,11 @@ function normalizeLocation(values) {
 
 function propertyType(value) {
   const key = lookupKey(value);
-  if (['nha', 'nha o', 'can ho', 'nha rieng', 'nha mat pho'].includes(key)) return 'Nhà ở';
+  if (['can ho', 'chung cu', 'can ho chung cu', 'studio'].includes(key)) return 'Chung cư';
+  if (['nha', 'nha o', 'nha rieng', 'nha mat pho', 'nha pho', 'biet thu'].includes(key)) return 'Nhà';
   if (['nha xuong', 'kho xuong', 'kho, nha xuong'].includes(key)) return 'Kho xưởng';
   if (['dat', 'dat nen'].includes(key)) return 'Đất';
-  if (key === 'trang trai') return 'Trang trại';
+  // Keep unsupported legacy categories unclassified until the owner reviews them.
   return '';
 }
 
