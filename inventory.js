@@ -143,3 +143,63 @@ function inventoryContact(p) {
 function inventoryCommission(p) {
   return [String(p.commission ?? '').trim() && p.commission+'%', String(p.commissionAmount ?? '').trim() && formatVnd(validVnd(p.commissionAmount))].filter(Boolean).join(' / ');
 }
+
+const mediaBucket = 'property-media';
+async function openPropertyMedia(index) {
+  if (!user || busy) return;
+  const p = db.properties[index];
+  if (!p || !/^[a-zA-Z0-9_-]+$/.test(p.id)) return;
+  const root = user.id + '/' + p.id;
+  const dlg = $('dlg');
+  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><p>'+esc(p.name)+'</p><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><div class="toolbar"><button class="primary" id="media-upload">Tải lên</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
+  const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
+  const storage = client.storage.from(mediaBucket);
+  let working = false;
+  const lock = v => {working=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;};
+  const cancel = e => {if(working)e.preventDefault();};
+  dlg.addEventListener('cancel',cancel);
+  dlg.addEventListener('close',()=>dlg.removeEventListener('cancel',cancel),{once:true});
+  close.onclick=()=>dlg.close();
+  async function refresh() {
+    list.replaceChildren();
+    for(const group of ['marketing','private']) {
+      const heading=document.createElement('h3');heading.textContent=group==='marketing'?'Ảnh / video quảng cáo':'Giấy tờ nội bộ';list.append(heading);
+      let offset=0;
+      while(true){
+        const {data,error}=await storage.list(root+'/'+group,{limit:100,offset,sortBy:{column:'name',order:'asc'}});
+        if(error)throw error;
+        for(const f of data||[]){
+          if(!f.id)continue;
+          const path=root+'/'+group+'/'+f.name;
+          const row=document.createElement('div');row.className='toolbar';
+          const name=document.createElement('span');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');row.append(name);
+          const view=document.createElement('button');view.textContent='Xem / tải';view.onclick=async()=>{
+            const w=window.open('about:blank','_blank');if(w)w.opener=null;
+            const {data,error}=await storage.createSignedUrl(path,120);
+            if(error||!data?.signedUrl){if(w)w.close();alert(error?.message||'Không mở được tệp');return;}
+            if(w)w.location.href=data.signedUrl;else location.href=data.signedUrl;
+          };row.append(view);
+          const del=document.createElement('button');del.textContent='Xóa';del.onclick=async()=>{
+            if(working||!confirm('Xóa tệp này khỏi kho trực tuyến?'))return;
+            lock(true);try{const {error}=await storage.remove([path]);if(error)throw error;await refresh();status.textContent='Đã xóa tệp.';}catch(e){status.textContent=e.message;}finally{lock(false);}
+          };row.append(del);list.append(row);
+        }
+        if(!data||data.length<100)break;offset+=100;
+      }
+    }
+  }
+  upload.onclick=async()=>{
+    if(working||!files.files.length)return;
+    lock(true);let ok=0,errors=[];
+    try{
+      for(const f of Array.from(files.files)){
+        if(!/^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type)||f.size>50*1024*1024){errors.push(f.name+': định dạng không hỗ trợ hoặc quá 50 MB');continue;}
+        const name=crypto.randomUUID()+'__'+f.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g,'_').slice(-100);
+        const {error}=await storage.upload(root+'/'+kind.value+'/'+name,f,{contentType:f.type,upsert:false});
+        if(error)errors.push(f.name+': '+error.message);else ok++;
+      }
+      files.value='';await refresh();status.textContent='Đã tải '+ok+' tệp. '+errors.join(' | ');
+    }catch(e){status.textContent='Đã tải '+ok+' tệp. '+e.message;}finally{lock(false);}
+  };
+  dlg.showModal();lock(true);try{await refresh();}catch(e){status.textContent='Chưa truy cập được kho ảnh: '+e.message;}finally{lock(false);}
+}
