@@ -129,7 +129,7 @@ function referenceListings() {
     return `<tr>
     <td>${esc(item.title || 'Chưa có tiêu đề')} ${safeLink(item.source, 'Mở tin gốc ↗')}</td>
     <td>${esc(propertyLocation(item))}</td><td>${esc(price)}</td><td>${esc(item.area)}</td>
-    <td><button onclick="editReferenceListingAt(${index})">Sửa</button></td>
+    <td><button onclick="editReferenceListingAt(${index})">Sửa</button> <button class="delete-property" onclick="deleteReferenceAt(${index})">Xóa</button></td>
   </tr>`;}).join('');
   const destination = new URL('./', location.href).href;
   const code = `(${bookmarkReadListing})(${JSON.stringify(destination)},${JSON.stringify([...listingHosts])},${listingValues})`;
@@ -251,3 +251,5 @@ function editReferenceListing(draft, index) {
     save();
   });
 }
+
+function deleteReferenceAt(i){if(!user||busy||!db.referenceListings?.[i]||!confirm('Xóa tin tham khảo và link nguồn này?'))return;db.referenceListings.splice(i,1);save()}
