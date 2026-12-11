@@ -86,7 +86,7 @@ function editProp(id) {
 }
 
 function searchProperty(property, query) {
-  const keys = ['id', 'name', 'region', 'address', 'province', 'ward', 'street', 'oldProvince', 'oldDistrict', 'oldWard', 'mapSheet', 'parcel'];
+  const keys = ['id', 'name', 'address', 'street', 'mapSheet', 'parcel'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
