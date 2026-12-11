@@ -15,7 +15,7 @@ const propertySections = [
     ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
   ['Pháp lý và quy hoạch', [
-    ['legal', 'Pháp lý', legalTypes], ['planning', 'Thông tin quy hoạch', 'textarea'],
+    ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ['landUseDetails', 'Các mục đích sử dụng và diện tích tương ứng (m²) theo giấy chứng nhận', 'textarea'], ['landUseTerm', 'Thời hạn sử dụng đất theo giấy chứng nhận'], ['planning', 'Thông tin quy hoạch', 'textarea'],
   ]],
   ['Đường và công năng', [
     ['road', 'Đường tiếp cận'], ['roadWidth', 'Bề rộng đường / hẻm (m)', 'number'],
