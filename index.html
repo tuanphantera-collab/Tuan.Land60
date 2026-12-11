@@ -102,7 +102,7 @@ const links={'Batdongsan.com.vn':'https://batdongsan.com.vn/','Nhà Tốt':'http
 function safeLink(url,label){try{let u=new URL(url);if(!['https:','http:'].includes(u.protocol))return '';return `<a class="link" href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${label}</a>`}catch{return ''}}
 function siteLink(s){return safeLink(links[s],'Mở website ↗')}
 let marketingPid='';function openMarketing(id){marketingPid=id;go('AI Marketing')}
-function marketing(){return `<section><h2>AI Marketing</h2><p class="muted">Tạo bản nháp theo mẫu ngay trên máy hoặc gửi yêu cầu sang ChatGPT. Không gửi thông tin chủ nhà.</p><label>Sản phẩm<select id="mp">${db.properties.map(p=>`<option value="${esc(p.id)}" ${p.id===marketingPid?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label><label>Kênh<select id="ms">${opts(db.sites,db.sites[0])}</select></label><label>Phong cách<select id="mt">${opts(['Ngắn gọn','Thu hút tương tác','Chuyên nghiệp'], 'Ngắn gọn')}</select></label><div class="toolbar"><button class="primary" onclick="draft()">Tạo bài theo mẫu</button><button onclick="askAI()">Mở ChatGPT viết bài ↗</button></div><label>Nội dung có thể chỉnh sửa<textarea id="draft" rows="12"></textarea></label><div class="toolbar"><button onclick="copyDraft()">Sao chép nội dung</button><button onclick="visitSite()">Mở kênh đăng ↗</button><button onclick="recordPost()">Ghi nhận tin đăng</button></div><p class="muted">Chỉ đánh dấu đã đăng sau khi đăng thành công. ChatGPT mở ở tab riêng; ứng dụng không tự nhận kết quả.</p></section>`}
+function marketing(){return `<section><h2>AI Marketing</h2><p class="muted">Tạo bản nháp theo mẫu ngay trên máy hoặc gửi yêu cầu sang ChatGPT. Không gửi thông tin chủ nhà.</p><label>Sản phẩm<select id="mp">${db.properties.map(p=>`<option value="${esc(p.id)}" ${p.id===marketingPid?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label><label>Kênh<select id="ms">${opts(db.sites,db.sites[0])}</select></label><label>Phong cách<select id="mt">${opts(['Ngắn gọn','Thu hút tương tác','Chuyên nghiệp'], 'Ngắn gọn')}</select></label><div class="toolbar"><button class="primary" onclick="draft()">Tạo bài theo mẫu</button><button id="generate-gpt" onclick="generateGPT()">GPT viết trực tiếp</button><button onclick="askAI()">Mở ChatGPT ↗</button><label>Số bài<select id="ai-count"><option>1</option><option>3</option><option>5</option></select></label><label>Nền tảng AI<select id="ai-platform"><option>Facebook</option><option>Zalo</option><option>TikTok</option><option>Website</option></select></label><label>Dữ kiện gửi GPT (kiểm tra trước khi tạo)<textarea id="ai-facts" rows="6"></textarea></label><button onclick="prepareGPT()">Lấy dữ kiện từ sản phẩm</button><p id="ai-status" role="status"></p></div><label>Nội dung có thể chỉnh sửa<textarea id="draft" rows="12"></textarea></label><div class="toolbar"><button onclick="copyDraft()">Sao chép nội dung</button><button onclick="visitSite()">Mở kênh đăng ↗</button><button onclick="recordPost()">Ghi nhận tin đăng</button></div><p class="muted">Chỉ đánh dấu đã đăng sau khi đăng thành công. ChatGPT mở ở tab riêng; ứng dụng không tự nhận kết quả.</p></section>`}
 function mp(){return db.properties.find(p=>p.id===$('mp').value)}
 function draft(){
   const property = mp();
@@ -114,6 +114,25 @@ function draft(){
   $('draft').value = [title, ...(location ? ['📍 Khu vực: ' + location] : []), '📐 Diện tích: ' + property.area + ' m²', '💰 Giá: ' + price, 'Anh chị quan tâm liên hệ Tuấn để biết thêm chi tiết!'].join('\n');
 }
 async function copyDraft(){let t=$('draft');if(!t.value)return alert('Chưa có nội dung');try{await navigator.clipboard.writeText(t.value);alert('Đã sao chép')}catch{t.focus();t.select();alert('Hãy sao chép phần văn bản đã chọn')}}
+function prepareGPT(){
+ const p=mp();if(!p)return alert('Chọn sản phẩm');
+ const loc=savedLocation(p);
+ const fields=[['Loại',propertyType(p.type)],['Tỉnh / thành phố',loc.province],['Phường / xã',loc.ward],['Giá rao',formatVnd(propertyPriceVnd(p))],['Pháp lý',legalType(p.legal)],['Hướng',p.direction],['Loại đường',p.roadConnection]];
+ for(const [k,label] of [['area','Diện tích chính m²'],['landArea','Đất m²'],['floorArea','Sàn m²'],['residentialArea','Thổ cư m²'],['roadWidth','Đường trước nhà m'],['minRoadWidth','Đường nhỏ nhất m'],['floors','Số tầng'],['bedrooms','Phòng ngủ'],['bathrooms','WC']])if(p[k]!==''&&p[k]!=null&&Number.isFinite(Number(p[k])))fields.push([label,Number(p[k])]);
+ $('ai-facts').value=fields.filter(x=>x[1]!=null&&String(x[1]).trim()).map(x=>x.join(': ')).join('\n');
+ $('ai-status').textContent='Kiểm tra dữ kiện, có thể bổ sung mô tả công khai. Không nhập thông tin chủ nhà, tờ/thửa hoặc hoa hồng.';
+}
+async function generateGPT(){
+ const p=mp();if(!p||p.status!=='Đang bán')return alert('Chọn sản phẩm đang bán');
+ const facts=$('ai-facts').value.trim();if(!facts)return alert('Bấm Lấy dữ kiện từ sản phẩm và kiểm tra trước');
+ if(!confirm('Gửi dữ kiện đã duyệt đến GPT? Yêu cầu có thể phát sinh phí API.'))return;
+ const btn=$('generate-gpt'), status=$('ai-status'), target=$('draft');btn.disabled=true;status.textContent='Đang tạo bài...';
+ try{const {data,error}=await client.auth.getSession();if(error||!data.session)throw Error('Đăng nhập lại');
+ const response=await fetch('/api/marketing',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token},body:JSON.stringify({facts,count:Number($('ai-count').value),platform:$('ai-platform').value,style:$('mt').value})});
+ const result=await response.json();if(!response.ok)throw Error(result.error||'Không tạo được bài');
+ target.value=result.text;status.textContent='Đã tạo bản nháp. Kiểm tra trước khi đăng.';
+ }catch(e){status.textContent=e.message;}finally{btn.disabled=false;}
+}
 function askAI(){
   const property = mp();
   if (!property) return alert('Thêm sản phẩm trước');
