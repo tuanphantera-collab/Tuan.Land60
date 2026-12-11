@@ -1,6 +1,6 @@
 const propertySections = [
   ['Thông tin chung', [
-    ['name', 'Tên sản phẩm'], ['type', 'Loại bất động sản', propertyTypes],
+    ['propertyCode', 'Mã BĐS (tự đặt, có thể để trống)'], ['name', 'Tên sản phẩm'], ['type', 'Loại bất động sản', propertyTypes],
     ['summary', 'Mô tả tổng quan BĐS (nội bộ)', 'textarea'],
     ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']],
   ]],
@@ -67,6 +67,8 @@ function editProp(id) {
   }).join('');
   modal('Thông tin bất động sản', groups, values => {
     values.name = values.name.trim();
+    values.propertyCode = String(values.propertyCode ?? '').trim();
+    if (values.propertyCode && db.properties.some(p => p.id !== property?.id && String(p.propertyCode ?? '').trim().toLowerCase() === values.propertyCode.toLowerCase())) { alert('Mã BĐS đã tồn tại.'); return false; }
     const priceVnd = validVnd(values.priceVnd);
     const minimumPriceVnd = validVnd(values.minimumPriceVnd);
     if (!values.name || !(Number(values.area) > 0) || !priceVnd || (values.minimumPriceVnd && minimumPriceVnd === null)) {
@@ -91,7 +93,7 @@ function editProp(id) {
 }
 
 function searchProperty(property, query) {
-  const keys = ['id', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
+  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
