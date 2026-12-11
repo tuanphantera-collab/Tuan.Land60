@@ -1,6 +1,7 @@
 const propertySections = [
   ['Thông tin chung', [
     ['name', 'Tên sản phẩm'], ['type', 'Loại bất động sản', propertyTypes],
+    ['summary', 'Mô tả tổng quan BĐS (nội bộ)', 'textarea'],
     ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']],
   ]],
   ['Địa chỉ', [
@@ -22,12 +23,14 @@ const propertySections = [
     ['floors', 'Số tầng', 'number'], ['bedrooms', 'Phòng ngủ', 'number'],
     ['bathrooms', 'Phòng vệ sinh', 'number'], ['layout', 'Công năng và hiện trạng', 'textarea'],
   ]],
-  ['Chủ nhà và ghi chú nội bộ', [
-    ['owner', 'Chủ nhà'], ['phone', 'Điện thoại chủ nhà', 'tel'],
+  ['Người gửi và liên hệ nội bộ', [
+    ['senderRole', 'Vai trò người gửi', ['', 'Chủ nhà / Chủ đất', 'Đại diện', 'Môi giới', 'Khác']],
+    ['owner', 'Họ tên người gửi'], ['phone', 'Số điện thoại liên hệ', 'tel'],
+    ['contactZalo', 'Zalo (số hoặc đường dẫn)'], ['contactFacebook', 'Facebook (tên hoặc đường dẫn)'],
     ['photos', 'Link thư mục ảnh nội bộ', 'url'], ['notes', 'Ghi chú nội bộ', 'textarea'],
   ]],
   ['Giá và hoa hồng', [
-    ['priceVnd', 'Giá đăng (VNĐ)', 'number'], ['minimumPriceVnd', 'Giá chốt tối thiểu nội bộ (VNĐ)', 'number'],
+    ['ownerPriceVnd', 'Giá người gửi (VNĐ)', 'number'], ['priceVnd', 'Giá chào bán (VNĐ)', 'number'], ['minimumPriceVnd', 'Giá chốt tối thiểu nội bộ (VNĐ)', 'number'],
     ['commission', 'Hoa hồng (%)', 'number'], ['commissionAmount', 'Hoa hồng cố định (VNĐ)', 'number'],
   ]],
   ['Nội dung đăng VDBS', [
@@ -86,7 +89,7 @@ function editProp(id) {
 }
 
 function searchProperty(property, query) {
-  const keys = ['id', 'name', 'address', 'street', 'mapSheet', 'parcel'];
+  const keys = ['id', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
@@ -127,4 +130,16 @@ function exportForCustomerAt(index) {
   const updatePreview = () => {$('customer-preview').value = summary(Object.fromEntries(new FormData(form)));};
   form.onchange = updatePreview;
   updatePreview();
+}
+
+function inventorySummary(p) {
+  const area = [p.landArea && 'Đất '+p.landArea+' m²', p.floorArea && 'Sàn '+p.floorArea+' m²'].filter(Boolean).join(' · ');
+  const details = [area, p.direction, p.legal, p.road, p.bedrooms && p.bedrooms+' PN'].filter(Boolean).join(' · ');
+  return String(p.summary || details || '').trim();
+}
+function inventoryContact(p) {
+  return [p.owner, p.senderRole, p.phone, p.contactZalo && 'Zalo: '+p.contactZalo, p.contactFacebook && 'FB: '+p.contactFacebook].filter(Boolean).join(' · ');
+}
+function inventoryCommission(p) {
+  return [String(p.commission ?? '').trim() && p.commission+'%', String(p.commissionAmount ?? '').trim() && formatVnd(validVnd(p.commissionAmount))].filter(Boolean).join(' / ');
 }
