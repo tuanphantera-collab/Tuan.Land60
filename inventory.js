@@ -1,44 +1,32 @@
 const propertySections = [
   ['Thông tin chung', [
-    ['propertyCode', 'Mã BĐS (tự đặt, có thể để trống)'], ['name', 'Tên sản phẩm'], ['type', 'Loại bất động sản', propertyTypes],
-    ['summary', 'Mô tả tổng quan BĐS (nội bộ)', 'textarea'],
+    ['propertyCode', 'Mã BĐS (tự đặt, có thể để trống)'], ['type', 'Loại bất động sản', propertyTypes],
     ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']],
   ]],
   ['Địa chỉ', [
-    ['street', 'Tên đường dùng để đăng tin'], ['address', 'Số nhà, đường / ấp, khu phố (nội bộ)'],
-    ['map', 'Link Google Maps (nội bộ)', 'url'],
+    ['street', 'Tên đường'], ['map', 'Link Google Maps (nội bộ)', 'url'],
   ]],
   ['Thửa đất và diện tích', [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
-    ['area', 'Diện tích chính dùng để đăng tin (m²)', 'number'], ['landArea', 'Diện tích đất (m²)', 'number'],
+    ['landArea', 'Diện tích đất (m²)', 'number'],
     ['floorArea', 'Diện tích sàn (m²)', 'number'], ['residentialArea', 'Diện tích thổ cư (m²)', 'number'],
     ['length', 'Chiều dài (m)', 'number'], ['width', 'Chiều rộng (m)', 'number'],
     ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
-  ['Pháp lý và quy hoạch', [
-    ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ['landUseDetails', 'Các mục đích sử dụng và diện tích tương ứng (m²) theo giấy chứng nhận', 'textarea'], ['landUseTerm', 'Thời hạn sử dụng đất theo giấy chứng nhận'], ['planning', 'Thông tin quy hoạch', 'textarea'],
-  ]],
+  ['Pháp lý', [
+    ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ]],
   ['Đường và công năng', [
-    ['road', 'Đường tiếp cận'], ['roadWidth', 'Bề rộng đường trước BĐS (m)', 'number'],
     ['minRoadWidth', 'Đoạn đường nhỏ nhất khi đi vào (m)', 'number'],
     ['roadConnection', 'Loại đường', ['', 'Đường thông', 'Đường cụt']],
     ['floors', 'Số tầng', 'number'], ['bedrooms', 'Phòng ngủ', 'number'],
-    ['bathrooms', 'Phòng vệ sinh', 'number'], ['layout', 'Công năng và hiện trạng', 'textarea'],
-  ]],
+    ['bathrooms', 'Phòng vệ sinh', 'number'], ]],
   ['Người gửi và liên hệ nội bộ', [
     ['senderRole', 'Vai trò người gửi', ['', 'Chủ nhà / Chủ đất', 'Đại diện', 'Môi giới', 'Khác']],
-    ['owner', 'Họ tên người gửi'], ['phone', 'Số điện thoại liên hệ', 'tel'],
-    ['contactZalo', 'Zalo (số hoặc đường dẫn)'], ['contactFacebook', 'Facebook (tên hoặc đường dẫn)'],
-    ['photos', 'Link thư mục ảnh nội bộ', 'url'], ['notes', 'Ghi chú nội bộ', 'textarea'],
-  ]],
-  ['Giá và hoa hồng', [
-    ['ownerPriceVnd', 'Giá người gửi (VNĐ)', 'number'], ['priceVnd', 'Giá chào bán (VNĐ)', 'number'], ['minimumPriceVnd', 'Giá chốt tối thiểu nội bộ (VNĐ)', 'number'],
-    ['commission', 'Hoa hồng (%)', 'number'], ['commissionAmount', 'Hoa hồng cố định (VNĐ)', 'number'],
-  ]],
-  ['Nội dung đăng VDBS', [
-    ['listingTitle', 'Tiêu đề đăng tin'], ['listingPhone', 'Điện thoại đăng tin', 'tel'],
-    ['listingContent', 'Nội dung đăng tin', 'textarea'], ['listingPhotos', 'Ảnh đăng tin (giá trị cho cột L)'],
-  ]],
+    ['owner', 'Họ tên người gửi'], ['contact', 'Liên hệ (SĐT / Zalo / Facebook)'], ]],
+  ['Giá bán', [
+    ['priceVnd', 'Giá bán (VNĐ)', 'number'], ]],
+  ['Bài viết mô tả', [
+    ['listingContent', 'Bài viết mô tả', 'textarea'], ]],
 ];
 
 function propertyField(property, [key, label, kind]) {
@@ -61,39 +49,42 @@ function editProp(id) {
   const values = property ? {...property, type: propertyType(property.type), legal: legalType(property.legal),
     priceVnd: propertyPriceVnd(property), minimumPriceVnd: propertyPriceVnd(property, 'minimumPrice')}
     : {status: 'Đang bán'};
+  values.contact = property?.contact ?? [property?.phone,property?.contactZalo,property?.contactFacebook].filter(Boolean).join(' / ');
+  values.listingContent = property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}</fieldset>`;
   }).join('');
-  modal('Thông tin bất động sản', groups, values => {
-    values.name = values.name.trim();
+  modal('Thông tin bất động sản', groups + '<fieldset><legend>Ảnh / video</legend><label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label><p class="muted">Tải lên sau khi lưu hồ sơ. Tối đa 50 MB/tệp.</p></fieldset>', values => {
+    
     values.propertyCode = String(values.propertyCode ?? '').trim();
     if (values.propertyCode && db.properties.some(p => p.id !== property?.id && String(p.propertyCode ?? '').trim().toLowerCase() === values.propertyCode.toLowerCase())) { alert('Mã BĐS đã tồn tại.'); return false; }
     const priceVnd = validVnd(values.priceVnd);
-    const minimumPriceVnd = validVnd(values.minimumPriceVnd);
-    if (!values.name || !(Number(values.area) > 0) || !priceVnd || (values.minimumPriceVnd && minimumPriceVnd === null)) {
-      alert('Nhập tên, diện tích chính và giá đăng hợp lệ bằng số nguyên VNĐ.');
-      return false;
-    }
+    if (String(values.priceVnd??'').trim() && priceVnd===null) {alert('Giá bán phải là số nguyên VNĐ.');return false;}
     if (!normalizeLocation(values)) return false;
+    values.name = [values.type || 'BĐS', values.ward, values.propertyCode].filter(Boolean).join(' · ');
+    values.area = Number(values.type==='Chung cư'?values.floorArea:values.landArea)>0 ? (values.type==='Chung cư'?values.floorArea:values.landArea) : (values.landArea || values.floorArea || property?.area || '');
+
     if (property?.ward && values.ward !== property.ward && !property.legacyWard) values.legacyWard = property.ward;
     if (!values.type && property?.type && !propertyType(property.type)) delete values.type;
     if (!values.legal && property?.legal && !legalType(property.legal)) delete values.legal;
     // Keep the former billion-denominated keys readable by an older installation.
-    Object.assign(values, {priceVnd, minimumPriceVnd, price: priceVnd / 1_000_000_000,
-      minimumPrice: minimumPriceVnd === null ? '' : minimumPriceVnd / 1_000_000_000});
+    Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9});
     if (values.landArea && values.residentialArea && Number(values.residentialArea) > Number(values.landArea)) {
       alert('Diện tích thổ cư phải nhỏ hơn hoặc bằng diện tích đất.');
       return false;
     }
+    const files = Array.from($('inline-media').files);
+    const id = property?.id || uid();
     if (property) Object.assign(property, values);
-    else db.properties.push({...values, id: uid()});
-    save();
+    else db.properties.push({...values, id});
+    save().then(async()=>{if(!files.length)return;if(!committed.properties.some(p=>p.id===id)||JSON.stringify(db)!==JSON.stringify(committed))return alert('Chưa lưu hồ sơ, chưa tải ảnh.');const errors=[];let ok=0;for(const f of files){if(!/^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type)||f.size>50*1024*1024){errors.push(f.name);continue;}try{const path=user.id+'/'+id+'/marketing/'+crypto.randomUUID()+'__'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-100);const {error}=await client.storage.from(mediaBucket).upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;ok++;}catch(e){errors.push(f.name+': '+e.message)}}alert('Đã tải '+ok+' tệp. '+errors.join(' | '));});
+
   });
 }
 
 function searchProperty(property, query) {
-  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
+  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
@@ -139,10 +130,10 @@ function exportForCustomerAt(index) {
 function inventorySummary(p) {
   const area = [p.landArea && 'Đất '+p.landArea+' m²', p.floorArea && 'Sàn '+p.floorArea+' m²'].filter(Boolean).join(' · ');
   const details = [area, p.direction, p.legal, p.road, p.roadWidth && 'Đường trước BĐS '+p.roadWidth+' m', p.bedrooms && p.bedrooms+' PN'].filter(Boolean).join(' · ');
-  return [String(p.summary || details || '').trim(), p.minRoadWidth && 'Đường nhỏ nhất '+p.minRoadWidth+' m', p.roadConnection].filter(Boolean).join(' · ');
+  return [String(p.listingContent || p.summary || details || '').trim(), p.minRoadWidth && 'Đường nhỏ nhất '+p.minRoadWidth+' m', p.roadConnection].filter(Boolean).join(' · ');
 }
 function inventoryContact(p) {
-  return [p.owner, p.senderRole, p.phone, p.contactZalo && 'Zalo: '+p.contactZalo, p.contactFacebook && 'FB: '+p.contactFacebook].filter(Boolean).join(' · ');
+  return [p.owner, p.senderRole, p.contact ?? [p.phone,p.contactZalo,p.contactFacebook].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
 }
 function inventoryCommission(p) {
   return [String(p.commission ?? '').trim() && p.commission+'%', String(p.commissionAmount ?? '').trim() && formatVnd(validVnd(p.commissionAmount))].filter(Boolean).join(' / ');
