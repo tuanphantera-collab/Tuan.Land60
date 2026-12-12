@@ -4,7 +4,7 @@ const propertySections = [
     ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']],
   ]],
   ['Địa chỉ', [
-    ['street', 'Tên đường'], ['map', 'Link Google Maps (nội bộ)', 'url'],
+    ['street', 'Tên đường'],
   ]],
   ['Thửa đất và diện tích', [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
@@ -16,7 +16,7 @@ const propertySections = [
   ['Pháp lý', [
     ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ]],
   ['Đường và công năng', [
-    ['minRoadWidth', 'Đoạn đường nhỏ nhất khi đi vào (m)', 'number'],
+    ['roadWidth', 'Đường trước BĐS (m)', 'number'], ['minRoadWidth', 'Đường nhỏ nhất (m)', 'number'],
     ['roadConnection', 'Loại đường', ['', 'Đường thông', 'Đường cụt']],
     ['floors', 'Số tầng', 'number'], ['bedrooms', 'Phòng ngủ', 'number'],
     ['bathrooms', 'Phòng vệ sinh', 'number'], ]],
@@ -31,6 +31,7 @@ const propertySections = [
 
 function propertyField(property, [key, label, kind]) {
   const value = property[key] ?? '';
+  if(key==='priceVnd') return `<label>Giá bán (VNĐ)<input name="priceVnd" inputmode="numeric" value="${esc(value===''?'':formatVnd(validVnd(value)).replace(' VNĐ',''))}" oninput="this.value=this.value.replace(/[^0-9]/g,'').replace(/\\B(?=(\\d{3})+(?!\\d))/g,'.')" placeholder="4.950.000.000"></label>`;
   if (Array.isArray(kind)) {
     const options = value && !kind.includes(value) ? [...kind, value] : kind;
     return `<label>${label}<select name="${key}">${options.map(option =>
@@ -59,6 +60,7 @@ function editProp(id) {
     
     values.propertyCode = String(values.propertyCode ?? '').trim();
     if (values.propertyCode && db.properties.some(p => p.id !== property?.id && String(p.propertyCode ?? '').trim().toLowerCase() === values.propertyCode.toLowerCase())) { alert('Mã BĐS đã tồn tại.'); return false; }
+    values.priceVnd=String(values.priceVnd??'').replace(/\./g,'');
     const priceVnd = validVnd(values.priceVnd);
     if (String(values.priceVnd??'').trim() && priceVnd===null) {alert('Giá bán phải là số nguyên VNĐ.');return false;}
     if (!normalizeLocation(values)) return false;
