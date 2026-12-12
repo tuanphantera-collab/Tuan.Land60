@@ -16,7 +16,7 @@ const propertySections = [
   ['Pháp lý', [
     ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ]],
   ['Đường và công năng', [
-    ['roadWidth', 'Đường trước BĐS (m)', 'number'], ['minRoadWidth', 'Đường nhỏ nhất (m)', 'number'],
+    ['roadWidth', 'Đường trước BĐS (m)', 'number'], 
     ['roadConnection', 'Loại đường', ['', 'Đường thông', 'Đường cụt']],
     ['floors', 'Số tầng', 'number'], ['bedrooms', 'Phòng ngủ', 'number'],
     ['bathrooms', 'Phòng vệ sinh', 'number'], ]],
@@ -132,7 +132,7 @@ function exportForCustomerAt(index) {
 function inventorySummary(p) {
   const area = [p.landArea && 'Đất '+p.landArea+' m²', p.floorArea && 'Sàn '+p.floorArea+' m²'].filter(Boolean).join(' · ');
   const details = [area, p.direction, p.legal, p.road, p.roadWidth && 'Đường trước BĐS '+p.roadWidth+' m', p.bedrooms && p.bedrooms+' PN'].filter(Boolean).join(' · ');
-  return [String(p.listingContent || p.summary || details || '').trim(), p.minRoadWidth && 'Đường nhỏ nhất '+p.minRoadWidth+' m', p.roadConnection].filter(Boolean).join(' · ');
+  return [String(p.listingContent || p.summary || details || '').trim(), p.roadConnection].filter(Boolean).join(' · ');
 }
 function inventoryContact(p) {
   return [p.owner, p.senderRole, p.contact ?? [p.phone,p.contactZalo,p.contactFacebook].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
