@@ -91,42 +91,29 @@ function searchProperty(property, query) {
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
 
-function customerFields(property) {
-  return [
-    ['Tiêu đề', property.listingTitle], ['Loại bất động sản', propertyType(property.type)],
-    ['Khu vực', propertyLocation(property)], ['Giá rao', formatVnd(propertyPriceVnd(property))],
-    ['Diện tích đăng tin', property.area && `${property.area} m²`],
-    ['Diện tích đất', property.landArea && `${property.landArea} m²`],
-    ['Diện tích sàn', property.floorArea && `${property.floorArea} m²`],
-    ['Hướng', ['Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam'].find(value => value === property.direction)],
-    ['Pháp lý', legalType(property.legal)],
-    ['Bài viết đăng tin', property.listingContent, false],
-  ].filter(([, value]) => String(value ?? '').trim());
+function customerFields(p) {
+ const loc=savedLocation(p);
+ const measure=(v,u)=>Number(v)>0?String(v)+' '+u:'';
+ return [
+ ['Loại BĐS',propertyType(p.type)],['Khu vực',[loc.ward,loc.province].filter(Boolean).join(', ')],['Tên đường',p.street],
+ ['Giá bán',formatVnd(propertyPriceVnd(p))],['Diện tích đất',measure(p.landArea,'m²')],['Diện tích sàn',measure(p.floorArea,'m²')],
+ ['Thổ cư',measure(p.residentialArea,'m²')],['Chiều ngang',measure(p.width,'m')],['Chiều dài',measure(p.length,'m')],
+ ['Hướng',p.direction],['Pháp lý',legalType(p.legal)],['Mục đích sử dụng đất',p.landUse],
+ ['Đường trước BĐS',measure(p.roadWidth,'m')],['Loại đường',p.roadConnection],['Số tầng',p.floors],['Phòng ngủ',p.bedrooms],['WC',p.bathrooms]
+ ].filter(([,v])=>String(v??'').trim());
 }
-
-function exportForCustomerAt(index) {
-  if (!user || busy) return;
-  const property = db.properties[index];
-  if (!property) return;
-  const fields = customerFields(property);
-  const choices = fields.map(([label, , selected = true], fieldIndex) => `<label class="export-choice">
-    <input type="checkbox" name="customer-field-${fieldIndex}" ${selected ? 'checked' : ''}> ${label}
-  </label>`).join('');
-  const summary = values => fields.filter((_, fieldIndex) => values[`customer-field-${fieldIndex}`] === 'on')
-    .map(([label, value]) => `${label}: ${value}`).join('\n');
-  modal('Xuất thông tin gửi khách', `<fieldset><legend>Thông tin gửi khách</legend>${choices}</fieldset>
-    <label>Xem trước<textarea id="customer-preview" rows="9" readonly></textarea></label>`, values => {
-    const content = summary(values);
-    if (!content) {
-      alert('Chọn ít nhất một mục để xuất.');
-      return false;
-    }
-    downloadFile(['\ufeff', content], 'text/plain;charset=utf-8', `Thong-tin-bat-dong-san-${today()}.txt`);
-  }, 'Tải tệp văn bản');
-  const form = $('dlg').querySelector('form');
-  const updatePreview = () => {$('customer-preview').value = summary(Object.fromEntries(new FormData(form)));};
-  form.onchange = updatePreview;
-  updatePreview();
+function exportForCustomerAt(index){
+ if(!user||busy)return;const p=db.properties[index];if(!p)return;
+ const fields=customerFields(p),dlg=$('dlg');
+ dlg.innerHTML='<h2>Tổng quan BĐS gửi khách</h2><p class="muted">Chọn thông tin muốn chia sẻ. Kiểm tra bài mô tả để loại bỏ thông tin nội bộ trước khi gửi.</p><fieldset><legend>Thông tin sản phẩm</legend><div class="customer-grid">'+fields.map(([label,value],i)=>'<label class="export-choice"><input type="checkbox" data-customer="'+i+'" checked><span>'+esc(label)+': <b>'+esc(value)+'</b></span></label>').join('')+'</div></fieldset><label>Bài viết mô tả (có thể chỉnh trước khi gửi)<textarea id="customer-article" rows="6">'+esc(p.listingContent||p.summary||'')+'</textarea></label><label class="export-choice"><input type="checkbox" id="customer-include" checked> Kèm bài viết mô tả</label><label>Xem trước nội dung gửi khách<textarea id="customer-preview" rows="10" readonly></textarea></label><div class="toolbar"><button class="primary" id="customer-copy">Sao chép gửi khách</button><button id="customer-share">Chia sẻ</button><button id="customer-download">Tải TXT</button><button id="customer-close">Đóng</button></div><p id="customer-status" role="status"></p>';
+ const preview=$('customer-preview'),article=$('customer-article');
+ function update(){const lines=fields.filter((_,i)=>dlg.querySelector('[data-customer="'+i+'"]').checked).map(([k,v])=>k+': '+v);preview.value=['THÔNG TIN BẤT ĐỘNG SẢN',...lines,...($('customer-include').checked&&article.value.trim()?['','MÔ TẢ',article.value.trim()]:[])].join('\n')}
+ dlg.oninput=update;dlg.onchange=update;update();
+ $('customer-close').onclick=()=>dlg.close();
+ $('customer-copy').onclick=async()=>{try{await navigator.clipboard.writeText(preview.value);$('customer-status').textContent='Đã sao chép. Có thể dán vào Zalo hoặc Facebook.'}catch{preview.focus();preview.select();$('customer-status').textContent='Hãy sao chép nội dung đã chọn.'}};
+ $('customer-share').hidden=!navigator.share;$('customer-share').onclick=async()=>{try{await navigator.share({title:'Thông tin bất động sản',text:preview.value})}catch(e){if(e.name!=='AbortError')$('customer-status').textContent='Không chia sẻ được. Dùng nút sao chép.'}};
+ $('customer-download').onclick=()=>downloadFile(['\ufeff',preview.value],'text/plain;charset=utf-8','Thong-tin-BDS-'+today()+'.txt');
+ dlg.addEventListener('close',()=>{dlg.oninput=null;dlg.onchange=null},{once:true});dlg.showModal();
 }
 
 function inventorySummary(p) {
