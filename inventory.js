@@ -9,7 +9,7 @@ const propertySections = [
   ['Thửa đất và diện tích', [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
     ['landArea', 'Diện tích đất (m²)', 'number'],
-    ['floorArea', 'Diện tích sàn (m²)', 'number'], ['residentialArea', 'Diện tích thổ cư (m²)', 'number'],
+    ['floorArea', 'Diện tích sàn (m²)', 'number'],
     ['length', 'Chiều dài (m)', 'number'], ['width', 'Chiều rộng (m)', 'number'],
     ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
@@ -72,10 +72,6 @@ function editProp(id) {
     if (!values.legal && property?.legal && !legalType(property.legal)) delete values.legal;
     // Keep the former billion-denominated keys readable by an older installation.
     Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9});
-    if (values.landArea && values.residentialArea && Number(values.residentialArea) > Number(values.landArea)) {
-      alert('Diện tích thổ cư phải nhỏ hơn hoặc bằng diện tích đất.');
-      return false;
-    }
     const files = Array.from($('inline-media').files);
     const id = property?.id || uid();
     if (property) Object.assign(property, values);
@@ -97,7 +93,7 @@ function customerFields(p) {
  return [
  ['Loại BĐS',propertyType(p.type)],['Khu vực',[loc.ward,loc.province].filter(Boolean).join(', ')],['Tên đường',p.street],
  ['Giá bán',formatVnd(propertyPriceVnd(p))],['Diện tích đất',measure(p.landArea,'m²')],['Diện tích sàn',measure(p.floorArea,'m²')],
- ['Thổ cư',measure(p.residentialArea,'m²')],['Chiều ngang',measure(p.width,'m')],['Chiều dài',measure(p.length,'m')],
+ ['Chiều ngang',measure(p.width,'m')],['Chiều dài',measure(p.length,'m')],
  ['Hướng',p.direction],['Pháp lý',legalType(p.legal)],['Mục đích sử dụng đất',p.landUse],
  ['Đường trước BĐS',measure(p.roadWidth,'m')],['Loại đường',p.roadConnection],['Số tầng',p.floors],['Phòng ngủ',p.bedrooms],['WC',p.bathrooms]
  ].filter(([,v])=>String(v??'').trim());
