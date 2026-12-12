@@ -56,7 +56,7 @@ function editProp(id) {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}</fieldset>`;
   }).join('');
-  modal('Thông tin bất động sản', groups + '<fieldset><legend>Ảnh / video</legend><label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label><p class="muted">Tải lên sau khi lưu hồ sơ. Tối đa 50 MB/tệp.</p></fieldset>', values => {
+  modal('Thông tin bất động sản', groups + '<fieldset><legend>Thư mục ảnh / video thực tế BĐS</legend><div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div><label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label><p class="muted">Tải lên sau khi lưu hồ sơ. Tối đa 50 MB/tệp.</p></fieldset>', values => {
     
     values.propertyCode = String(values.propertyCode ?? '').trim();
     if (values.propertyCode && db.properties.some(p => p.id !== property?.id && String(p.propertyCode ?? '').trim().toLowerCase() === values.propertyCode.toLowerCase())) { alert('Mã BĐS đã tồn tại.'); return false; }
@@ -79,6 +79,7 @@ function editProp(id) {
     save().then(async()=>{if(!files.length)return;if(!committed.properties.some(p=>p.id===id)||JSON.stringify(db)!==JSON.stringify(committed))return alert('Chưa lưu hồ sơ, chưa tải ảnh.');const errors=[];let ok=0;for(const f of files){if(!/^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type)||f.size>50*1024*1024){errors.push(f.name);continue;}try{const path=user.id+'/'+id+'/marketing/'+crypto.randomUUID()+'__'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-100);const {error}=await client.storage.from(mediaBucket).upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;ok++;}catch(e){errors.push(f.name+': '+e.message)}}alert('Đã tải '+ok+' tệp. '+errors.join(' | '));});
 
   });
+  previewPropertyAlbum(property);
 }
 
 function searchProperty(property, query) {
@@ -208,4 +209,13 @@ async function sharePropertyAt(index){
 
  dlg.showModal();
  try{if(!/^[a-zA-Z0-9_-]+$/.test(p.id))throw Error('Mã nội bộ không hợp lệ');let offset=0;while(active()){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!active())return;for(const f of data||[]){if(!f.id||!(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)))continue;const label=document.createElement('label'),check=document.createElement('input'),img=document.createElement('img');check.type='checkbox';check.checked=entries.length===0;img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:90px;object-fit:cover;border-radius:8px';label.append(img,check,document.createTextNode(entries.length===0?'Ảnh đại diện':'Chọn ảnh'));photo.append(label);entries.push({name:f.name,mime:f.metadata?.mimetype,check});check.onchange=prepare;const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(active()&&signed.data?.signedUrl)img.src=signed.data.signedUrl}if(!data||data.length<100)break;offset+=100}if(active())await prepare()}catch(e){if(active()){status.textContent='Không tải được album: '+e.message;send.disabled=!navigator.share}}
+}
+
+async function previewPropertyAlbum(p){
+ const box=$('property-album-preview');if(!box)return;
+ if(!p){box.textContent='Ảnh sẽ được lưu vào thư mục riêng sau khi lưu BĐS.';return}
+ const account=user.id,storage=client.storage.from(mediaBucket),root=account+'/'+p.id+'/marketing';
+ const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;$('dlg').close();openPropertyMedia(db.properties.findIndex(x=>x.id===p.id))};box.append(open);
+ const status=document.createElement('span');status.style.gridColumn='1/-1';status.textContent='Đang tải album...';box.append(status);
+ try{let offset=0,count=0;while(box.isConnected&&user?.id===account){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!box.isConnected||user?.id!==account)return;for(const f of data||[]){if(!f.id)continue;count++;const item=document.createElement('div');item.style.cssText='min-width:0;overflow:hidden';const name=document.createElement('small');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');name.style.overflowWrap='anywhere';if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:85px;object-fit:cover;border-radius:8px';item.append(img);const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(box.isConnected&&user?.id===account&&signed.data?.signedUrl)img.src=signed.data.signedUrl}else{const v=document.createElement('div');v.textContent='▶ Video / tệp';item.append(v)}item.append(name);box.append(item)}if(!data||data.length<100)break;offset+=100}status.textContent=count?count+' tệp trong album thực tế':'Chưa có ảnh / video trong thư mục.'}catch(e){status.textContent='Không đọc được thư mục: '+e.message}
 }
