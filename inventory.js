@@ -132,6 +132,7 @@ async function openPropertyMedia(index) {
   if (!p || !/^[a-zA-Z0-9_-]+$/.test(p.id)) return;
   const root = user.id + '/' + p.id;
   const dlg = $('dlg');
+  dlg.classList.add('album-dialog');dlg.addEventListener('close',()=>dlg.classList.remove('album-dialog'),{once:true});
   dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><p>'+esc(p.name)+'</p><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><div class="toolbar"><button class="primary" id="media-upload">Tải lên</button><button id="media-send">Gửi ảnh/video đã chọn</button><button id="media-download">Tải tệp đã chọn</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
@@ -144,7 +145,7 @@ async function openPropertyMedia(index) {
   async function refresh() {
     list.replaceChildren();selected.clear();prepared=[];shareReady.hidden=true;
     for(const group of ['marketing','private']) {
-      const heading=document.createElement('h3');heading.textContent=group==='marketing'?'Ảnh / video quảng cáo':'Giấy tờ nội bộ';list.append(heading);
+      const heading=document.createElement('h3');heading.textContent=group==='marketing'?'Ảnh / video quảng cáo':'Giấy tờ nội bộ';list.append(heading);const grid=document.createElement('div');grid.className='album-grid';list.append(grid);let count=0;
       let offset=0;
       while(true){
         const {data,error}=await storage.list(root+'/'+group,{limit:100,offset,sortBy:{column:'name',order:'asc'}});
@@ -152,21 +153,22 @@ async function openPropertyMedia(index) {
         for(const f of data||[]){
           if(!f.id)continue;
           const path=root+'/'+group+'/'+f.name;
-          const row=document.createElement('div');row.className='toolbar';if(group==='marketing'){const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label','Chọn '+f.name);check.onchange=()=>{if(check.checked)selected.set(path,f);else selected.delete(path)};row.append(check);if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:80px;height:60px;object-fit:cover;border-radius:6px';row.append(img);storage.createSignedUrl(path,600).then(({data})=>{if(img.isConnected&&data?.signedUrl)img.src=data.signedUrl}).catch(()=>{})}}
-          const name=document.createElement('span');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');row.append(name);
+          const row=document.createElement('div');row.className='album-card';count++;if(group==='marketing'){const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label','Chọn '+f.name);check.onchange=()=>{if(check.checked)selected.set(path,f);else selected.delete(path)};const choice=document.createElement('label');choice.className='album-choice';choice.append(check,document.createTextNode('Chọn gửi'));row.append(choice);if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.className='album-image';img.style.cursor='zoom-in';img.onclick=()=>view.click();row.append(img);storage.createSignedUrl(path,600).then(({data})=>{if(img.isConnected&&data?.signedUrl)img.src=data.signedUrl;else if(img.isConnected)img.alt='Không tải được ảnh'}).catch(()=>{})}}
+          if(group==='marketing'&&(/^video\//.test(f.metadata?.mimetype||'')||/\.(mp4|mov|webm|m4v)$/i.test(f.name))){const video=document.createElement('video');video.className='album-image';video.controls=true;video.preload='none';video.playsInline=true;row.append(video);storage.createSignedUrl(path,600).then(({data})=>{if(video.isConnected&&data?.signedUrl)video.src=data.signedUrl}).catch(()=>{})}const name=document.createElement('span');name.className='album-name';name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');row.append(name);
           const view=document.createElement('button');view.textContent='Xem / tải';view.onclick=async()=>{
             const w=window.open('about:blank','_blank');if(w)w.opener=null;
             const {data,error}=await storage.createSignedUrl(path,120);
             if(error||!data?.signedUrl){if(w)w.close();alert(error?.message||'Không mở được tệp');return;}
             if(w)w.location.href=data.signedUrl;else location.href=data.signedUrl;
-          };row.append(view);
+          };const actions=document.createElement('div');actions.className='album-actions';actions.append(view);row.append(actions);
           const del=document.createElement('button');del.textContent='Xóa';del.onclick=async()=>{
             if(working||!confirm('Xóa tệp này khỏi kho trực tuyến?'))return;
             lock(true);try{const {error}=await storage.remove([path]);if(error)throw error;await refresh();status.textContent='Đã xóa tệp.';}catch(e){status.textContent=e.message;}finally{lock(false);}
-          };row.append(del);list.append(row);
+          };actions.append(del);grid.append(row);
         }
         if(!data||data.length<100)break;offset+=100;
       }
+      if(!count){const empty=document.createElement('p');empty.className='muted';empty.textContent='Chưa có tệp trong album này.';grid.append(empty)}
     }
   }
   async function chosenFiles(){const items=[...selected];if(!items.length)throw Error('Chọn ảnh/video muốn gửi trước.');if(items.length>30)throw Error('Chọn tối đa 30 tệp.');let total=0;const out=[];for(const [path,f] of items){const {data,error}=await storage.download(path);if(error)throw error;total+=data.size;if(total>80*1024*1024)throw Error('Tổng dung lượng vượt 80 MB.');out.push(new File([data],f.name.replace(/^[a-f0-9-]+__/i,''),{type:data.type||f.metadata?.mimetype||'application/octet-stream'}))}return out}
