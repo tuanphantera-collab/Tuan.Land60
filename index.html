@@ -128,50 +128,14 @@ const links={'Batdongsan.com.vn':'https://batdongsan.com.vn/','Nhà Tốt':'http
 function safeLink(url,label){try{let u=new URL(url);if(!['https:','http:'].includes(u.protocol))return '';return `<a class="link" href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${label}</a>`}catch{return ''}}
 function siteLink(s){return safeLink(links[s],'Mở website ↗')}
 let marketingPid='';function openMarketing(id){marketingPid=id;go('AI Marketing')}
-function marketing(){return `<section><h2>AI Marketing</h2><p class="muted">Tạo bản nháp theo mẫu ngay trên máy hoặc gửi yêu cầu sang ChatGPT. Không gửi thông tin chủ nhà.</p><div class="ai-config"><label class="ai-wide">Sản phẩm<select id="mp">${db.properties.map(p=>`<option value="${esc(p.id)}" ${p.id===marketingPid?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label><label>Kênh<select id="ms">${opts(db.sites,db.sites[0])}</select></label><label>Phong cách<select id="mt">${opts(['Ngắn gọn','Thu hút tương tác','Chuyên nghiệp'], 'Ngắn gọn')}</select></label><label>Số bài<select id="ai-count"><option>1</option><option>3</option><option>5</option></select></label><label>Nền tảng AI<select id="ai-platform"><option>Facebook</option><option>Zalo</option><option>TikTok</option><option>Website</option></select></label></div><div class="ai-panel"><button onclick="prepareGPT()">Lấy dữ kiện từ sản phẩm</button><label>Dữ kiện gửi GPT (kiểm tra trước khi tạo)<textarea id="ai-facts" rows="6"></textarea></label><div class="ai-actions"><button class="primary" id="generate-gpt" onclick="generateGPT()">GPT viết trực tiếp</button><button onclick="draft()">Tạo bài theo mẫu</button><button onclick="askAI()">Mở ChatGPT ↗</button></div><p id="ai-status" role="status"></p></div><label>Nội dung có thể chỉnh sửa<textarea id="draft" rows="12"></textarea></label><div class="toolbar"><button onclick="copyDraft()">Sao chép nội dung</button><button onclick="visitSite()">Mở kênh đăng ↗</button><button onclick="recordPost()">Ghi nhận tin đăng</button></div><p class="muted">Chỉ đánh dấu đã đăng sau khi đăng thành công. ChatGPT mở ở tab riêng; ứng dụng không tự nhận kết quả.</p></section>`}
+function marketing(){return `<section><h2>AI Marketing</h2><label>Mã sản phẩm<select id="mp" onchange="clearMarketing()"><option value="">Chọn mã sản phẩm</option>${db.properties.map(p=>`<option value="${esc(p.id)}" ${p.id===marketingPid?'selected':''}>${esc(p.propertyCode||('Chưa đặt mã · '+p.name))}</option>`).join('')}</select></label><div class="ai-panel"><button class="primary" onclick="prepareGPT()">Lấy dữ liệu sản phẩm</button><label>Dữ liệu sản phẩm<textarea id="ai-facts" rows="7"></textarea></label><label>Bài viết cũ<textarea id="ai-old" rows="7"></textarea></label><p class="muted">Kiểm tra và bỏ thông tin nội bộ trước khi gửi AI.</p><div class="ai-actions"><button class="primary" id="generate-gpt" onclick="generateGPT()">GPT tạo bài mới</button><button onclick="askAI()">Viết bằng ChatGPT ↗</button></div><p id="ai-status" role="status"></p></div><label>Bài viết mới<textarea id="draft" rows="12"></textarea></label><button onclick="copyDraft()">Sao chép bài mới</button></section>`}
 function mp(){return db.properties.find(p=>p.id===$('mp').value)}
-function draft(){
-  const property = mp();
-  if (!property) return alert('Thêm sản phẩm trước');
-  const name = property.name || propertyType(property.type) || 'Bất động sản';
-  const price = formatVnd(propertyPriceVnd(property));
-  const title = $('mt').value === 'Thu hút tương tác' ? price + ' – ' + name.toUpperCase() + ', ANH CHỊ THẤY SAO?' : name.toUpperCase() + ' – ' + price;
-  const location = propertyLocation(property);
-  $('draft').value = [title, ...(location ? ['📍 Khu vực: ' + location] : []), ...(property.area?['📐 Diện tích: ' + property.area + ' m²']:[]), '💰 Giá: ' + price, 'Anh chị quan tâm liên hệ Tuấn để biết thêm chi tiết!'].join('\n');
-}
-async function copyDraft(){let t=$('draft');if(!t.value)return alert('Chưa có nội dung');try{await navigator.clipboard.writeText(t.value);alert('Đã sao chép')}catch{t.focus();t.select();alert('Hãy sao chép phần văn bản đã chọn')}}
-function prepareGPT(){
- const p=mp();if(!p)return alert('Chọn sản phẩm');
- const loc=savedLocation(p);
- const fields=[['Loại',propertyType(p.type)],['Tỉnh / thành phố',loc.province],['Phường / xã',loc.ward],['Giá rao',formatVnd(propertyPriceVnd(p))],['Pháp lý',legalType(p.legal)],['Hướng',p.direction],['Loại đường',p.roadConnection]];
- for(const [k,label] of [['landArea','Đất m²'],['floorArea','Sàn m²'],['residentialArea','Thổ cư m²'],['minRoadWidth','Đường nhỏ nhất m'],['floors','Số tầng'],['bedrooms','Phòng ngủ'],['bathrooms','WC']])if(p[k]!==''&&p[k]!=null&&Number.isFinite(Number(p[k])))fields.push([label,Number(p[k])]);
- $('ai-facts').value=fields.filter(x=>x[1]!=null&&String(x[1]).trim()).map(x=>x.join(': ')).join('\n');
- $('ai-status').textContent='Kiểm tra dữ kiện, có thể bổ sung mô tả công khai. Không nhập thông tin chủ nhà, tờ/thửa hoặc hoa hồng.';
-}
-async function generateGPT(){
- const p=mp();if(!p||p.status!=='Đang bán')return alert('Chọn sản phẩm đang bán');
- const facts=$('ai-facts').value.trim();if(!facts)return alert('Bấm Lấy dữ kiện từ sản phẩm và kiểm tra trước');
- if(!confirm('Gửi dữ kiện đã duyệt đến GPT? Yêu cầu có thể phát sinh phí API.'))return;
- const btn=$('generate-gpt'), status=$('ai-status'), target=$('draft');btn.disabled=true;status.textContent='Đang tạo bài...';
- try{const {data,error}=await client.auth.getSession();if(error||!data.session)throw Error('Đăng nhập lại');
- const response=await fetch('/api/marketing',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token},body:JSON.stringify({facts,count:Number($('ai-count').value),platform:$('ai-platform').value,style:$('mt').value})});
- const result=await response.json();if(!response.ok)throw Error(result.error||'Không tạo được bài');
- target.value=result.text;status.textContent='Đã tạo bản nháp. Kiểm tra trước khi đăng.';
- }catch(e){status.textContent=e.message;}finally{btn.disabled=false;}
-}
-function askAI(){
-  const property = mp();
-  if (!property) return alert('Thêm sản phẩm trước');
-  const location = propertyLocation(property);
-  const prompt = [
-    'Viết tin bất động sản bằng tiếng Việt cho ' + $('ms').value + ', phong cách ' + $('mt').value + '.',
-    'Tiêu đề: ' + (property.listingTitle || propertyType(property.type) || 'Bất động sản'),
-    ...(location ? ['Khu vực: ' + location] : []),
-    'Diện tích: ' + property.area + ' m²', 'Giá đăng: ' + formatVnd(propertyPriceVnd(property)),
-    'Không tự thêm thông tin chưa xác minh. CTA liên hệ Tuấn.'
-  ].join('\n');
-  window.open('https://chatgpt.com/?q='+encodeURIComponent(prompt),'_blank','noopener,noreferrer');
-}
+function clearMarketing(){for(const id of ['ai-facts','ai-old','draft','ai-status']){const e=$(id);if(id==='ai-status')e.textContent='';else e.value='';}}
+function prepareGPT(){const p=mp();if(!p)return alert('Chọn mã sản phẩm');clearMarketing();$('ai-facts').value=customerFields(p).map(([k,v])=>k+': '+v).join('\n');$('ai-old').value=p.listingContent||p.summary||'';}
+function marketingFacts(){return $('ai-facts').value.trim()+'\n\nBài viết cũ để tham khảo, không sao chép nguyên văn:\n'+$('ai-old').value.trim()}
+async function generateGPT(){const p=mp();if(!p||p.status!=='Đang bán')return alert('Chọn sản phẩm đang bán');if(!$('ai-facts').value.trim())return alert('Bấm Lấy dữ liệu sản phẩm trước');if(!confirm('Gửi dữ liệu và bài cũ đã kiểm tra đến GPT? Có thể phát sinh phí API.'))return;const btn=$('generate-gpt'),status=$('ai-status'),target=$('draft'),selected=p.id;btn.disabled=true;status.textContent='Đang tạo bài...';try{const {data,error}=await client.auth.getSession();if(error||!data.session)throw Error('Đăng nhập lại');const response=await fetch('/api/marketing',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token},body:JSON.stringify({facts:marketingFacts(),count:1,platform:'Facebook',style:'Viết bài mới khác bài cũ, tiêu đề hấp dẫn, dùng dữ kiện hiện tại'})});const result=await response.json();if(!response.ok)throw Error(result.error||'Không tạo được bài');if(mp()?.id===selected&&target.isConnected){target.value=result.text;status.textContent='Đã tạo bài mới.'}}catch(e){status.textContent=e.message}finally{btn.disabled=false}}
+function askAI(){if(!mp()||!$('ai-facts').value.trim())return alert('Chọn mã và lấy dữ liệu trước');if(!confirm('Mở ChatGPT với dữ liệu và bài cũ đã kiểm tra?'))return;window.open('https://chatgpt.com/?q='+encodeURIComponent('Viết một bài quảng cáo BĐS mới, tiêu đề hấp dẫn, khác bài cũ, chỉ dùng dữ kiện hiện tại, không đưa thông tin nội bộ. Liên hệ Tuấn.\n'+marketingFacts()),'_blank','noopener,noreferrer')}
+async function copyDraft(){const t=$('draft');if(!t.value)return alert('Chưa có bài mới');try{await navigator.clipboard.writeText(t.value);alert('Đã sao chép')}catch{t.focus();t.select();alert('Hãy sao chép văn bản đã chọn')}}
 function visitSite(){let u=links[$('ms').value];if(u)window.open(u,'_blank','noopener,noreferrer');else alert('Kênh này chưa có liên kết')}
 function recordPost(){let p=mp();if(p)editPost('',p.id,$('ms').value)}
 
