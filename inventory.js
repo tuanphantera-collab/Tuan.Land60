@@ -132,17 +132,17 @@ async function openPropertyMedia(index) {
   if (!p || !/^[a-zA-Z0-9_-]+$/.test(p.id)) return;
   const root = user.id + '/' + p.id;
   const dlg = $('dlg');
-  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><p>'+esc(p.name)+'</p><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><div class="toolbar"><button class="primary" id="media-upload">Tải lên</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
+  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><p>'+esc(p.name)+'</p><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><div class="toolbar"><button class="primary" id="media-upload">Tải lên</button><button id="media-send">Gửi ảnh/video đã chọn</button><button id="media-download">Tải tệp đã chọn</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
-  let working = false;
-  const lock = v => {working=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;};
+  let working = false; const selected=new Map(); const send=$('media-send'),download=$('media-download');
+  const lock = v => {working=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;send.disabled=v;download.disabled=v;};
   const cancel = e => {if(working)e.preventDefault();};
   dlg.addEventListener('cancel',cancel);
   dlg.addEventListener('close',()=>dlg.removeEventListener('cancel',cancel),{once:true});
   close.onclick=()=>dlg.close();
   async function refresh() {
-    list.replaceChildren();
+    list.replaceChildren();selected.clear();prepared=[];shareReady.hidden=true;
     for(const group of ['marketing','private']) {
       const heading=document.createElement('h3');heading.textContent=group==='marketing'?'Ảnh / video quảng cáo':'Giấy tờ nội bộ';list.append(heading);
       let offset=0;
@@ -152,7 +152,7 @@ async function openPropertyMedia(index) {
         for(const f of data||[]){
           if(!f.id)continue;
           const path=root+'/'+group+'/'+f.name;
-          const row=document.createElement('div');row.className='toolbar';
+          const row=document.createElement('div');row.className='toolbar';if(group==='marketing'){const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label','Chọn '+f.name);check.onchange=()=>{if(check.checked)selected.set(path,f);else selected.delete(path)};row.append(check);if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:80px;height:60px;object-fit:cover;border-radius:6px';row.append(img);storage.createSignedUrl(path,600).then(({data})=>{if(img.isConnected&&data?.signedUrl)img.src=data.signedUrl}).catch(()=>{})}}
           const name=document.createElement('span');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');row.append(name);
           const view=document.createElement('button');view.textContent='Xem / tải';view.onclick=async()=>{
             const w=window.open('about:blank','_blank');if(w)w.opener=null;
@@ -169,6 +169,11 @@ async function openPropertyMedia(index) {
       }
     }
   }
+  async function chosenFiles(){const items=[...selected];if(!items.length)throw Error('Chọn ảnh/video muốn gửi trước.');if(items.length>30)throw Error('Chọn tối đa 30 tệp.');let total=0;const out=[];for(const [path,f] of items){const {data,error}=await storage.download(path);if(error)throw error;total+=data.size;if(total>80*1024*1024)throw Error('Tổng dung lượng vượt 80 MB.');out.push(new File([data],f.name.replace(/^[a-f0-9-]+__/i,''),{type:data.type||f.metadata?.mimetype||'application/octet-stream'}))}return out}
+  let prepared=[];const shareReady=document.createElement('button');shareReady.textContent='Mở bảng chia sẻ';shareReady.hidden=true;send.after(shareReady);shareReady.onclick=async()=>{try{if(!navigator.canShare?.({files:prepared}))throw Error('Thiết bị không hỗ trợ chia sẻ tệp. Dùng Tải tệp đã chọn.');await navigator.share({files:prepared})}catch(e){if(e.name!=='AbortError')status.textContent=e.message}};
+  send.onclick=async()=>{if(working)return;lock(true);shareReady.hidden=true;prepared=[];try{prepared=await chosenFiles();shareReady.hidden=false;status.textContent='Đã chuẩn bị '+prepared.length+' tệp. Bấm Mở bảng chia sẻ.'}catch(e){status.textContent=e.message}finally{lock(false)}};
+  list.addEventListener('change',()=>{prepared=[];shareReady.hidden=true});
+  download.onclick=async()=>{if(working)return;lock(true);try{for(const f of await chosenFiles())downloadFile([f],f.type,f.name)}catch(e){status.textContent=e.message}finally{lock(false)}};
   upload.onclick=async()=>{
     if(working||!files.files.length)return;
     lock(true);let ok=0,errors=[];
