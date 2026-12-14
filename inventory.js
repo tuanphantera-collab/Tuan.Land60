@@ -44,14 +44,14 @@ function propertyField(property, [key, label, kind]) {
   return field(key, label, value, kind);
 }
 
-function editProp(id) {
+function editProp(id, imported=null) {
   if (!user || busy) return;
   const property = db.properties.find(item => item.id === id);
   const values = property ? {...property, type: propertyType(property.type), legal: legalType(property.legal),
     priceVnd: propertyPriceVnd(property), minimumPriceVnd: propertyPriceVnd(property, 'minimumPrice')}
-    : {status: 'Đang bán'};
-  values.contact = property?.contact ?? [property?.phone,property?.contactZalo,property?.contactFacebook].filter(Boolean).join(' / ');
-  values.listingContent = property?.listingContent ?? property?.summary ?? '';
+    : {status: 'Đang bán', ...(imported||{})};
+  values.contact = imported?.contact ?? property?.contact ?? [property?.phone,property?.contactZalo,property?.contactFacebook].filter(Boolean).join(' / ');
+  values.listingContent = imported?.listingContent ?? property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}</fieldset>`;
