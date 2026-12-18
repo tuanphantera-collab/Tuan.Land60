@@ -17,3 +17,133 @@ async function readXlsxRows(file){
 }
 async function importVdbsFile(){if(!user||busy)return;const f=$('vdbs-import').files[0];if(!f)return alert('Chọn file');if(f.size>10000000)return alert('File tối đa 10 MB');const unit=$('import-unit').value;try{let items=[];if(/\.txt$/i.test(f.name)){items=(await f.text()).split(/\r?\n/).map(x=>sourceURL(x,'Website BĐS')).filter(Boolean).map(url=>({source:'VDBS',url}))}else{const rows=/\.xlsx$/i.test(f.name)?await readXlsxRows(f):parseCSV((await f.text()).replace(/^\ufeff/,''));items=rows.slice(2).filter(a=>a&&String(a[8]||a[9]||'').trim()).map(a=>{const area=Number(a[5]),raw=Number(a[7]),price=raw*(unit==='Triệu/m²'?area*1e6:unit==='Triệu đồng'?1e6:unit==='Tỷ đồng'?1e9:1);return {source:'VDBS',name:String(a[8]||'').trim(),summary:String(a[9]||''),ward:String(a[3]||''),street:String(a[4]||''),area:area>0?area:'',floors:a[6]||'',priceVnd:Number.isSafeInteger(Math.round(price))&&price>0?Math.round(price):'',listingPhone:String(a[10]||''),listingPhotos:String(a[11]||''),length:a[12]||'',width:a[13]||''}})}if(!user||busy)return;const queue=importQueue().slice(),seen=new Set([...queue,...db.properties].map(p=>p.url||p.sourceUrl||[p.name,p.area,p.priceVnd].join('|')));let added=0;for(const p of items.slice(0,2000)){const k=p.url||[p.name,p.area,p.priceVnd].join('|');if(seen.has(k))continue;seen.add(k);queue.push(p);added++}if(!added)return alert('Không có dòng mới phù hợp.');db.importQueue=queue;save();alert('Đã đưa '+added+' nguồn vào hàng chờ.')}catch(e){alert('Không đọc được file: '+e.message)}}
 function reviewImport(i){if(!user||busy)return;const p=importQueue()[i];if(!p)return;modal('Duyệt dữ liệu nhập kho',field('name','Tên sản phẩm',p.name||'')+sel('type','Loại BĐS',propertyTypes,'')+field('province','Tỉnh / thành phố',dongNaiCity)+field('ward','Xã / phường',p.ward||'')+field('area','Diện tích (m²)',p.area||'','number')+field('priceVnd','Giá chào (VNĐ)',p.priceVnd||'','number')+'<label>Mô tả<textarea name="summary" rows="5">'+esc(p.summary||'')+'</textarea></label><p class="muted">Hồ sơ nhập từ nguồn ngoài cần xác minh; không tự đăng tin.</p>',v=>{if(!v.name.trim()){alert('Nhập tên sản phẩm');return false}if(!normalizeLocation(v))return false;if(db.properties.some(x=>(p.url&&x.sourceUrl===p.url)||(lookupKey(x.name)===lookupKey(v.name)&&String(x.area||'')===String(v.area||'')))){alert('Nghi trùng với sản phẩm hiện có. Kiểm tra kho trước.');return false}const price=validVnd(v.priceVnd);db.properties.push({...p,...v,priceVnd:price,price:price===null?'':price/1e9,id:uid(),status:'Ngừng bán',sourceUrl:p.url||'',importReview:'Chờ xác minh'});db.importQueue=importQueue().filter((_,j)=>j!==i);save()})}
+
+function inventoryExcelColumns() {
+  return propertySections.flatMap(([section, fields]) => {
+    if (section === 'Địa chỉ') return [['province', 'Tỉnh / thành phố'], ['ward', 'Xã / phường'], ...fields];
+    return fields.map(([key, label, kind]) => [key, key === 'propertyCode' ? 'Mã BĐS' : label, kind]);
+  });
+}
+
+function parseInventoryExcel(rows, existing) {
+  const columns = inventoryExcelColumns();
+  const headers = rows[0] || [];
+  if (!columns.every(([, label], i) => String(headers[i] ?? '').trim() === label)) {
+    throw Error('Dòng 1 phải giữ nguyên tiêu đề và thứ tự cột của mẫu Nhập kho BĐS.');
+  }
+
+  const signatureKeys = ['type', 'province', 'ward', 'street', 'mapSheet', 'parcel', 'landArea', 'floorArea', 'width', 'priceVnd', 'listingContent'];
+  const signature = item => JSON.stringify(signatureKeys.map(key => key === 'priceVnd'
+    ? String(propertyPriceVnd(item) ?? '') : lookupKey(item[key])));
+  const codeKey = item => String(item.propertyCode ?? '').trim().toLowerCase();
+  const codes = new Set(existing.map(codeKey).filter(Boolean));
+  const signatures = new Set(existing.map(signature));
+  const accepted = [], issues = [];
+  let found = 0;
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row?.some(value => String(value ?? '').trim())) continue;
+    if (++found > 2000) throw Error('Mỗi file nhập tối đa 2.000 BĐS. Hãy chia thành nhiều file.');
+    const item = {};
+    const errors = [];
+    for (const [j, [key, label, kind]] of columns.entries()) {
+      let value = String(row[j] ?? '').trim();
+      if (value && Array.isArray(kind)) {
+        const choice = kind.find(option => option && lookupKey(option) === lookupKey(value));
+        if (!choice) errors.push(label + ' không đúng danh mục');
+        else value = choice;
+      }
+      if (value && kind === 'number') {
+        if (key === 'priceVnd') {
+          const raw = /^\d{1,3}([., ]\d{3})+$/.test(value) ? value.replace(/[., ]/g, '') : value;
+          value = /^\d+$/.test(raw) ? validVnd(raw) : null;
+          if (value === null) errors.push(label + ' phải là số nguyên VNĐ');
+        } else {
+          value = /^\d+(?:[.,]\d+)?$/.test(value) ? Number(value.replace(',', '.')) : NaN;
+          if (!Number.isFinite(value)) errors.push(label + ' phải là số không âm');
+        }
+      }
+      item[key] = value;
+    }
+
+    item.province = item.province || dongNaiCity;
+    if (isDongNai(item.province)) {
+      const ward = dongNaiUnit(item.ward);
+      if (item.ward && !ward) errors.push('Xã / phường Đồng Nai không có trong danh mục');
+      item.province = dongNaiCity;
+      item.ward = ward;
+    }
+    item.status ||= 'Đang bán';
+    item.priceVnd = item.priceVnd === '' ? null : item.priceVnd;
+    item.price = item.priceVnd === null ? '' : item.priceVnd / 1e9;
+    item.area = (item.type === 'Chung cư' ? item.floorArea || item.landArea : item.landArea || item.floorArea) || '';
+    item.name = [item.type || 'BĐS', item.ward, item.propertyCode].filter(Boolean).join(' · ');
+    const code = codeKey(item);
+    const key = signature(item);
+    if (code ? codes.has(code) : signatures.has(key)) errors.push(code ? 'Mã BĐS đã có' : 'Trùng thông tin BĐS đã có');
+    if (errors.length) issues.push({row: i + 1, message: errors.join(' · ')});
+    else {
+      if (code) codes.add(code);
+      signatures.add(key);
+      accepted.push({row: i + 1, item});
+    }
+  }
+  return {accepted, issues};
+}
+
+async function previewInventoryExcel() {
+  if (!user || busy) return;
+  const account = user.id;
+  const input = $('inventory-excel');
+  const button = $('inventory-excel-preview');
+  const file = input.files[0];
+  if (!file || !/\.xlsx$/i.test(file.name)) return alert('Chọn file Excel .xlsx theo mẫu Nhập kho BĐS.');
+  if (file.size > 10000000) return alert('File tối đa 10 MB.');
+  input.disabled = button.disabled = true;
+  try {
+    const rows = await readXlsxRows(file);
+    if (busy || user?.id !== account || !input.isConnected) return;
+    const {accepted, issues} = parseInventoryExcel(rows, db.properties);
+    if (!accepted.length && !issues.length) return alert('File chưa có dòng BĐS nào.');
+    const errors = issues.map(problem => '<li>Dòng '+problem.row+' · '+esc(problem.message)+'</li>').join('');
+    const table = accepted.map(({row, item}) => '<tr><td>'+row+'</td><td>'+esc(item.propertyCode || '—')+'</td><td>'
+      +esc(item.type || '—')+'</td><td>'+esc(item.ward || '—')+'</td><td>'+esc(item.area || '—')+'</td><td>'
+      +esc(item.priceVnd === null ? '—' : formatVnd(item.priceVnd))+'</td></tr>').join('');
+    if ($('dlg').open) return;
+    modal('Kiểm tra file nhập kho',
+      '<p>'+accepted.length+' dòng có thể thêm. '+issues.length+' dòng cần kiểm tra.</p>'
+      +(errors ? '<details open><summary>Dòng lỗi hoặc trùng sẽ được bỏ qua</summary><ol>'+errors+'</ol></details>' : '')
+      +(table ? '<div class="scroll"><table><tr><th>Dòng</th><th>Mã BĐS</th><th>Loại</th><th>Xã / phường</th><th>Diện tích</th><th>Giá</th></tr>'+table+'</table></div>' : ''),
+      () => {
+        if (busy || user?.id !== account || !accepted.length) return false;
+        const latest = parseInventoryExcel(rows, db.properties);
+        if (latest.accepted.length !== accepted.length) {
+          alert('Danh sách đủ điều kiện đã thay đổi. Kiểm tra lại file trước khi nhập.');
+          $('dlg').close();
+          return false;
+        }
+        const dlg = $('dlg');
+        const controls = [...dlg.querySelectorAll('button')];
+        controls.forEach(control => control.disabled = true);
+        const preventClose = event => event.preventDefault();
+        dlg.addEventListener('cancel', preventClose);
+        db.properties = db.properties.concat(latest.accepted.map(({item}) => ({...item, id: uid()})));
+        save().then(saved => {
+          if (saved) {
+            dlg.close();
+            alert('Đã thêm '+latest.accepted.length+' BĐS vào kho.');
+          }
+        }).finally(() => {
+          dlg.removeEventListener('cancel', preventClose);
+          controls.forEach(control => control.disabled = false);
+        });
+        return false;
+      }, 'Thêm '+accepted.length+' BĐS vào kho');
+    if (!accepted.length) $('dlg').querySelector('button.primary').hidden = true;
+  } catch (error) {
+    alert('Không đọc được file nhập kho. '+error.message);
+  } finally {
+    input.disabled = button.disabled = false;
+  }
+}
