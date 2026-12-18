@@ -10,7 +10,7 @@ const propertySections = [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
     ['landArea', 'Diện tích đất (m²)', 'number'],
     ['floorArea', 'Diện tích sàn (m²)', 'number'],
-    ['length', 'Chiều dài (m)', 'number'], ['width', 'Chiều rộng (m)', 'number'],
+    ['width', 'Ngang (m)', 'number'],
     ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
   ['Pháp lý', [
@@ -23,10 +23,6 @@ const propertySections = [
   ['Người gửi và liên hệ nội bộ', [
     ['senderRole', 'Vai trò người gửi', ['', 'Chủ nhà / Chủ đất', 'Đại diện', 'Môi giới', 'Khác']],
     ['owner', 'Họ tên người gửi'], ['contact', 'Liên hệ (SĐT / Zalo / Facebook)'],
-    ['phone', 'Số điện thoại người gửi', 'tel'],
-  ]],
-  ['Khách hàng', [
-    ['buyerName', 'Tên khách'], ['buyerPhone', 'Số điện thoại khách', 'tel'],
   ]],
   ['Giá bán', [
     ['priceVnd', 'Giá bán (VNĐ)', 'number'], ]],
@@ -55,15 +51,12 @@ function editProp(id, imported=null) {
   const values = property ? {...property, type: propertyType(property.type), legal: legalType(property.legal),
     priceVnd: propertyPriceVnd(property), minimumPriceVnd: propertyPriceVnd(property, 'minimumPrice')}
     : {status: 'Đang bán', ...(imported||{})};
-  values.contact = imported?.contact ?? property?.contact ?? [property?.phone,property?.contactZalo,property?.contactFacebook].filter(Boolean).join(' / ');
-  const contactNumber = String(values.contact ?? '').trim();
-  const phoneOnly = /^\+?\d{3,15}$/.test(contactNumber.replace(/[\s().-]/g, ''));
-  values.phone = imported?.phone || property?.phone || (phoneOnly ? contactNumber : '');
+  values.contact = imported?.contact || property?.contact ||
+    [imported?.phone || property?.phone, property?.contactZalo, property?.contactFacebook].filter(Boolean).join(' / ');
   values.listingContent = imported?.listingContent ?? property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
-    const contact = title === 'Người gửi và liên hệ nội bộ' ? contactActions('owner', 'phone')
-      : title === 'Khách hàng' ? contactActions('buyerName', 'buyerPhone') : '';
+    const contact = title === 'Người gửi và liên hệ nội bộ' ? contactActions('owner', 'contact') : '';
     return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}</fieldset>`;
   }).join('');
   const editorId = property?.id || uid();
@@ -100,7 +93,12 @@ function editProp(id, imported=null) {
     Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9});
     media.setSaving(true);
     if (stored) Object.assign(stored, values);
-    else db.properties.push({...values, id: editorId});
+    else db.properties.push({
+      ...(imported?.length != null ? {length: imported.length} : {}),
+      ...(imported?.phone ? {phone: imported.phone} : {}),
+      ...values,
+      id: editorId,
+    });
     save().then(saved => {
       if (!saved) return;
       media.keep();
@@ -222,7 +220,7 @@ async function pickPhoneContact(form, nameKey, phoneKey) {
 }
 
 function searchProperty(property, query) {
-  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook', 'buyerName', 'buyerPhone'];
+  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }

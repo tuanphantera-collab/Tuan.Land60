@@ -92,7 +92,52 @@ function homeReminders(){const active=db.properties.filter(p=>p.status==='Đang 
 function excelTransferView(){return '<section><h2>Nhập / xuất Excel</h2><div class="import-grid"><div class="ai-panel"><h3>Nhập file VDBS</h3><label>File dữ liệu<input id="vdbs-import" type="file" accept=".xlsx,.csv,.txt"></label><label>Đơn vị giá<select id="import-unit"><option>Triệu/m²</option><option>Triệu đồng</option><option>Tỷ đồng</option><option>VNĐ</option></select></label><button class="primary" onclick="importVdbsFile()">Nhập file</button><p class="muted">Excel/CSV theo mẫu VDBS C–N, từ dòng 3. TXT mỗi dòng một link. Dữ liệu vào hàng chờ duyệt.</p></div><div class="ai-panel"><h3>Xuất Excel VDBS</h3><p>Chọn sản phẩm để xuất theo mẫu đăng tin.</p><button class="primary" onclick="exportVdbs()">Xuất Excel</button></div></div><button onclick="go(\'Nhập kho\')">Xem hàng chờ duyệt</button></section>'}
 
 const crmBudgets=['','Dưới 2 tỷ','Từ 2 – 3 tỷ','Từ 3 – 4 tỷ','Từ 4 – 5 tỷ','Từ 5 – 10 tỷ','Trên 10 tỷ','Ngân sách linh hoạt'];
-function crmList(k){return Array.isArray(db[k])?db[k]:[]}
+function crmList(k) {
+  const records = Array.isArray(db[k]) ? db[k] : [];
+  if (k !== 'customers') return records;
+  const normalizedPhone = phone => {
+    const number = String(phone ?? '').replace(/[\s().-]/g, '');
+    return /^\+?\d{3,15}$/.test(number) ? number : '';
+  };
+  const customers = records.map(person => {
+    if (person.phone != null || !normalizedPhone(person.contact)) return person;
+    return {...person, phone: person.contact, contact: ''};
+  });
+  const identity = (name, phone) => {
+    const number = normalizedPhone(phone);
+    return number ? JSON.stringify([String(name ?? '').trim().toLowerCase(), number]) : '';
+  };
+  const byIdentity = new Map();
+  for (const [i, person] of customers.entries()) {
+    const key = identity(person.name, person.phone);
+    if (key && !byIdentity.has(key)) byIdentity.set(key, i);
+  }
+  for (const property of db.properties) {
+    const name = String(property.buyerName ?? '').trim();
+    const phone = String(property.buyerPhone ?? '').trim();
+    if (!name && !phone) continue;
+    const key = identity(name, phone);
+    const i = key && byIdentity.get(key);
+    if (typeof i === 'number') {
+      const customer = customers[i];
+      customers[i] = {...customer, phone: customer.phone || phone,
+        propertyIds: [...new Set([...(customer.propertyIds || []), property.id])]};
+    } else {
+      if (key) byIdentity.set(key, customers.length);
+      customers.push({id: 'kho:' + property.id, name, phone, propertyIds: [property.id]});
+    }
+  }
+  return customers;
+}
+
+function storeCrmList(k, records) {
+  db[k] = records;
+  if (k !== 'customers') return;
+  for (const property of db.properties) {
+    delete property.buyerName;
+    delete property.buyerPhone;
+  }
+}
 function ownerInventoryView(){
  const groups=new Map();
  for(const p of db.properties){
@@ -105,11 +150,86 @@ function ownerInventoryView(){
  return '<section><h2>Chủ BĐS từ rổ hàng</h2><p class="muted">Tự lấy thông tin người gửi và liên hệ từ hồ sơ BĐS. Chỉnh tại hồ sơ gốc để đồng bộ. Không xác nhận chính chủ nếu chưa có thông tin.</p><div class="scroll"><table><tr><th>Họ tên</th><th>Liên hệ</th><th>Vai trò</th><th>Mã BĐS</th></tr>'+[...groups.values()].map(g=>'<tr><td>'+esc(g.name||'—')+'</td><td>'+esc(g.contact||'—')+'</td><td>'+esc(g.role||'Chưa xác định')+'</td><td>'+g.properties.map(p=>'<button onclick="editPropAtOwner('+db.properties.indexOf(p)+')">'+esc(p.propertyCode||'Chưa đặt mã')+'</button>').join(' ')+'</td></tr>').join('')+'</table></div>'+(groups.size?'':'<p class="muted">Chưa có thông tin người gửi trong rổ hàng.</p>')+'</section>'+(crmList('owners').length?'<section><h3>Danh sách chủ đã nhập thủ công</h3></section>'+crmView('owners'):'')}
 function editPropAtOwner(i){const p=db.properties[i];if(p)editProp(p.id)}
 
-function crmView(k){const customer=k==='customers';return '<section><h2>'+(customer?'Khách hàng':'Chủ BĐS')+'</h2><button class="primary" onclick="crmEdit(\''+k+'\')">+ Thêm '+(customer?'khách hàng':'chủ BĐS')+'</button><div class="scroll"><table><tr><th>Họ tên</th><th>Liên hệ</th>'+(customer?'<th>Nhu cầu</th><th>Loại BĐS</th><th>Khu vực</th><th>Ngân sách</th><th>Trạng thái</th>':'<th>Vai trò</th><th>BĐS gửi bán</th>')+'<th>Thao tác</th></tr>'+crmList(k).map((p,i)=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.contact)+'</td>'+(customer?[p.need,p.type,(p.wards||[]).join(', '),p.budget,p.status].map(v=>'<td>'+esc(v||'—')+'</td>').join(''):'<td>'+esc(p.role)+'</td><td>'+esc(db.properties.filter(x=>(p.propertyIds||[]).includes(x.id)).map(x=>x.propertyCode||x.name).join(', '))+'</td>')+'<td><button onclick="crmEdit(\''+k+'\','+i+')">Sửa</button> <button class="delete-property" onclick="crmDelete(\''+k+'\','+i+')">Xóa</button></td></tr>').join('')+'</table></div></section>'}
-function crmEdit(k,i){if(!user||busy)return;const customer=k==='customers',p=crmList(k)[i]||{};const area=customer?'<fieldset><legend>Khu vực quan tâm</legend><div class="export-choices">'+dongNaiUnits.map((w,j)=>'<label class="export-choice"><input type="checkbox" name="ward-'+j+'" '+((p.wards||[]).includes(w)?'checked':'')+'>'+esc(w)+'</label>').join('')+'</div></fieldset>':'<fieldset><legend>BĐS gửi bán</legend><div class="export-choices">'+db.properties.map((x,j)=>'<label class="export-choice"><input type="checkbox" name="prop-'+j+'" '+((p.propertyIds||[]).includes(x.id)?'checked':'')+'>'+esc(x.propertyCode||x.name)+'</label>').join('')+'</div></fieldset>';modal(customer?'Thông tin khách hàng':'Thông tin chủ BĐS',field('name','Họ tên',p.name)+field('contact','SĐT / Zalo / Facebook',p.contact)+(customer?sel('need','Nhu cầu',['Mua','Thuê','Đầu tư'],p.need||'Mua')+sel('type','Loại BĐS',propertyTypes,p.type)+sel('budget','Khoảng ngân sách',crmBudgets,p.budget)+area+field('requirements','Yêu cầu khác',p.requirements)+sel('status','Trạng thái',['Khách mới','Đang tư vấn','Đã xem BĐS','Đã cọc','Đã giao dịch'],p.status||'Khách mới')+'<label>Ghi chú<textarea name="notes">'+esc(p.notes||'')+'</textarea></label>':sel('role','Vai trò',['Chính chủ','Đại diện','Môi giới'],p.role||'Chính chủ')+area),v=>{if(!v.name.trim()){alert('Nhập họ tên');return false}const item={id:p.id||uid(),name:v.name.trim(),contact:v.contact};if(customer)Object.assign(item,{need:v.need,type:v.type,budget:v.budget,wards:dongNaiUnits.filter((_,j)=>v['ward-'+j]==='on'),requirements:v.requirements,status:v.status,notes:v.notes});else Object.assign(item,{role:v.role,propertyIds:db.properties.filter((_,j)=>v['prop-'+j]==='on').map(x=>x.id)});db[k]=crmList(k).slice();if(i===undefined)db[k].push(item);else db[k][i]=item;save()})}
-function crmDelete(k,i){if(!user||busy||!confirm('Xóa liên hệ này? Không xóa BĐS trong kho.'))return;db[k]=crmList(k).filter((_,j)=>j!==i);save()}
+function crmPropertyNames(person) {
+  return db.properties.filter(property => (person.propertyIds || []).includes(property.id))
+    .map(property => property.propertyCode || property.name || property.id).join(', ');
+}
 
-function render(){ $('nav').innerHTML=[['Kho hàng',['Kho hàng','Nhập kho','Săn hàng chính chủ']],['Khách - Chủ',['Khách hàng','Chủ BĐS']],['Quản lý đăng tin',['Đăng tin','AI Marketing']]].map(([label,tabs])=>`<div class="nav-group"><strong>${label}</strong><div class="nav-buttons">${tabs.map(t=>`<button class="${tab===t?'active':''}" onclick="go('${t}')">${({'Kho hàng':'Rổ hàng chung','Săn hàng chính chủ':'Tìm SP chính chủ','Đăng tin':'Trợ lý nhắc việc đăng tin','AI Marketing':'Trợ lý AI','Website':'Kênh đăng'})[t]||t}</button>`).join('')}</div></div>`).join('');let active=db.properties.filter(p=>p.status==='Đang bán');let stats=[['Đang bán',active.length],['Giá trị kho',formatVnd(active.reduce((sum,p)=>sum+(propertyPriceVnd(p)??0),0))],['Chưa phủ kênh',active.reduce((s,p)=>s+db.sites.filter(w=>!db.posts.some(x=>x.pid===p.id&&x.site===w&&['Đang đăng','Sắp hết hạn'].includes(state(x)))).length,0)],['Tin hết hạn',db.posts.filter(p=>state(p)==='Hết hạn').length],['Sắp hết hạn',db.posts.filter(p=>state(p)==='Sắp hết hạn').length]];let h='';if(tab==='Tổng quan'){h=`<section class="home-intro"><h2>Trung tâm công việc</h2><p class="muted">Tìm nguồn hàng, nhập kho và chuẩn bị nội dung đăng tin mỗi ngày.</p>${homeReminders()}<div class="home-actions">${[['01','NHẬP KHO HÀNG','Thêm sản phẩm hoặc nhập dữ liệu từ Facebook, Zalo, VDBS và website.','Nhập kho','Mở nhập kho'],['02','NGUỒN HÀNG CHÍNH CHỦ','Tìm nguồn công khai theo bộ từ khóa đã chọn.','Săn hàng chính chủ','Săn hàng'],['03','KẾ HOẠCH ĐĂNG TIN HÀNG NGÀY','Xem trạng thái đăng tin, tin cần xử lý và chuẩn bị bài mới.','Đăng tin','Quản lý đăng tin'],['04','TRA CỨU KHO HÀNG','Tìm nhanh theo mã BĐS, phường/xã, số tờ và số thửa.','Kho hàng','Tra cứu'],['05','AI MARKETING','Soạn bài Facebook, Zalo, TikTok và website.','AI Marketing','Soạn nội dung']].map(([n,title,desc,target,action])=>`<button class="home-action" onclick="go('${target}')"><span class="home-num">${n}</span><strong>${title}</strong><span class="home-desc">${desc}</span><span class="home-link">${action} →</span></button>`).join('')}</div><div class="home-extra"><button onclick="editProp()">+ Thêm BĐS thủ công</button><button onclick="go('Nhập kho')">Hàng chờ duyệt (${Array.isArray(db.importQueue)?db.importQueue.length:0})</button></div></section>`}if(tab==='Kho hàng'){h=`<section><h2>Rổ hàng chung</h2><div class="inventory-entry"><div><strong>Nhập kho hàng</strong><p class="muted">Thêm BĐS mới hoặc nhập nguồn từ Facebook, Zalo, VDBS và website.</p></div><div class="toolbar"><button class="primary" onclick="editProp()">+ Thêm BĐS</button><button onclick="go('Nhập kho')">Nhập từ nguồn / file →</button></div></div><div class="parcel-search"><strong>Tra cứu nhanh bất động sản</strong><div class="inventory-filters"><label>Loại BĐS<select onchange="typeFilter=this.value;rows()">${opts(['','Đất','Nhà','Kho xưởng','Chung cư','Chưa phân loại'],typeFilter)}</select></label><label>Giá bán<select onchange="priceFilter=this.value;rows()">${[['','Tất cả mức giá'],['2','Dưới 2 tỷ'],['3','Dưới 3 tỷ'],['4','Dưới 4 tỷ'],['5','Dưới 5 tỷ'],['over5','Trên 5 tỷ']].map(([v,l])=>`<option value="${v}" ${priceFilter===v?'selected':''}>${l}</option>`).join('')}</select></label></div><div class="parcel-fields"><label>Mã BĐS<input placeholder="Nhập mã BĐS" value="${esc(parcelCode)}" oninput="parcelInput('code',this.value)"></label></div><div class="parcel-cadastral"><strong>Tra cứu theo địa chính</strong><div class="parcel-fields"><label>Phường / xã (đơn vị hành chính mới)<select aria-label="Chọn phường hoặc xã Đồng Nai" onchange="parcelInput('ward',this.value)"><option value="">Chọn phường / xã hoặc tất cả</option><optgroup label="Phường">${dongNaiWards.map(w=>`<option value="${esc(w)}" ${parcelWard===w?'selected':''}>${esc(w)}</option>`).join('')}</optgroup><optgroup label="Xã">${dongNaiCommunes.map(w=>`<option value="${esc(w)}" ${parcelWard===w?'selected':''}>${esc(w)}</option>`).join('')}</optgroup></select></label><label>Số tờ<input placeholder="VD: 12" value="${esc(parcelSheet)}" oninput="parcelInput('sheet',this.value)"></label><label>Số thửa<input placeholder="VD: 345" value="${esc(parcelNumber)}" oninput="parcelInput('parcel',this.value)"></label><button onclick="parcelWard=parcelSheet=parcelNumber=parcelCode=priceFilter=typeFilter=filter=q='';render()">Xóa lọc</button></div><p class="muted" id="parcel-hint"></p></div><small id="parcel-count" class="muted" aria-live="polite"></small></div><div class="toolbar"><input aria-label="Tìm trong kho hàng" placeholder="Tìm tên, mã, địa chỉ, số tờ / thửa" value="${esc(q)}" oninput="q=this.value;rows()"><select id="inventory-status" onchange="filter=this.value;rows()">${opts(['','Đang bán','Đã cọc','Đã bán','Ngừng bán'],filter)}</select></div><div class="scroll" id="rows"></div></section>`}if(tab==='Đăng tin')h='<section><h2>Trợ lý nhắc việc đăng tin</h2><p>Đang tạm ngưng nhắc việc. Chưa có lịch đăng Facebook hoặc Zalo.</p><p class="muted">Không nhắc đăng website hoặc nhắc hàng ngày.</p></section>';if(tab==='Khách hàng')h=crmView('customers');if(tab==='Chủ BĐS')h=ownerInventoryView();if(tab==='Săn hàng chính chủ')h=huntView();if(tab==='Nhập kho')h='<section class="compact-entry"><button class="primary" onclick="editProp()">+ Thêm BĐS</button> <button onclick="go(\'Nhập / xuất Excel\')">Nhập / xuất Excel</button></section>'+importView();if(tab==='AI Marketing')h=assistantView();if(tab==='Website')h='<section><h2>Kênh đăng</h2><p class="muted">Mở Facebook, Zalo và website đăng tin. Đây là liên kết truy cập, chưa tự động đăng bài.</p>'+db.sites.map(s=>`<p>${esc(s)} ${siteLink(s)}</p>`).join('')+'<form onsubmit="event.preventDefault();let s=this.site.value.trim();if(s&&!db.sites.includes(s)){db.sites.push(s);save()}"><input name="site" required placeholder="Tên website"><button class="primary">Thêm kênh</button></form></section>';if(tab==='Nhập / xuất Excel')h=excelTransferView(); $('app').innerHTML=h;if(tab==='AI Marketing')assistantMode('import'); rows()}
+function crmView(k) {
+  const customer = k === 'customers';
+  const title = customer ? 'Khách hàng' : 'Chủ BĐS';
+  const headers = customer
+    ? ['Tên khách', 'Số điện thoại khách', 'Liên hệ khác', 'Nhu cầu', 'Loại BĐS', 'Khu vực', 'Ngân sách', 'Trạng thái', 'BĐS liên quan']
+    : ['Họ tên', 'Liên hệ', 'Vai trò', 'BĐS gửi bán'];
+  const rows = crmList(k).map((person, i) => {
+    const properties = crmPropertyNames(person);
+    const columns = customer
+      ? [person.name, person.phone, person.contact, person.need, person.type, (person.wards || []).join(', '), person.budget, person.status, properties]
+      : [person.name, person.contact, person.role, properties];
+    return `<tr>${columns.map(value => '<td>'+esc(value || '—')+'</td>').join('')}
+      <td><button onclick="crmEdit('${k}',${i})">Sửa</button>
+      <button class="delete-property" onclick="crmDelete('${k}',${i})">Xóa</button></td></tr>`;
+  }).join('');
+  return `<section><h2>${title}</h2>
+    <button class="primary" onclick="crmEdit('${k}')">+ Thêm ${title.toLowerCase()}</button>
+    <div class="scroll"><table><tr>${headers.map(label => '<th>'+label+'</th>').join('')}<th>Thao tác</th></tr>
+      ${rows}</table></div></section>`;
+}
+
+function crmEdit(k, i) {
+  if (!user || busy) return;
+  const customer = k === 'customers';
+  const records = crmList(k).slice();
+  const person = records[i] || {};
+  const propertyChoices = `<fieldset><legend>${customer ? 'BĐS liên quan' : 'BĐS gửi bán'}</legend>
+    <div class="export-choices">${db.properties.map((property, j) =>
+      `<label class="export-choice"><input type="checkbox" name="prop-${j}" ${(person.propertyIds || []).includes(property.id) ? 'checked' : ''}>
+        ${esc(property.propertyCode || property.name || property.id)}</label>`).join('')}</div></fieldset>`;
+  const area = customer ? `<fieldset><legend>Khu vực quan tâm</legend><div class="export-choices">
+    ${dongNaiUnits.map((ward, j) =>
+      `<label class="export-choice"><input type="checkbox" name="ward-${j}" ${(person.wards || []).includes(ward) ? 'checked' : ''}>${esc(ward)}</label>`).join('')}
+    </div></fieldset>` : '';
+  const customerDetails = customer
+    ? field('phone','Số điện thoại khách',person.phone,'tel') + contactActions('name','phone')
+      + field('contact','Liên hệ khác (Zalo / Facebook)',person.contact)
+      + sel('need','Nhu cầu',['Mua','Thuê','Đầu tư'],person.need || 'Mua')
+      + sel('type','Loại BĐS',propertyTypes,person.type)
+      + sel('budget','Khoảng ngân sách',crmBudgets,person.budget) + area
+      + field('requirements','Yêu cầu khác',person.requirements)
+      + sel('status','Trạng thái',['Khách mới','Đang tư vấn','Đã xem BĐS','Đã cọc','Đã giao dịch'],person.status || 'Khách mới')
+      + '<label>Ghi chú<textarea name="notes">'+esc(person.notes || '')+'</textarea></label>'
+    : field('contact','SĐT / Zalo / Facebook',person.contact)
+      + sel('role','Vai trò',['Chính chủ','Đại diện','Môi giới'],person.role || 'Chính chủ');
+  modal(customer ? 'Thông tin khách hàng' : 'Thông tin chủ BĐS',
+    field('name',customer ? 'Tên khách' : 'Họ tên',person.name) + customerDetails + propertyChoices, values => {
+      if (!user || busy) return false;
+      const name = values.name.trim();
+      if (!name && (!customer || !values.phone.trim())) {
+        alert(customer ? 'Nhập tên hoặc số điện thoại khách.' : 'Nhập họ tên.');
+        return false;
+      }
+      const item = {...person, id: person.id || uid(), name, contact: values.contact,
+        propertyIds: db.properties.filter((_, j) => values['prop-'+j] === 'on').map(property => property.id)};
+      if (customer) Object.assign(item, {
+        phone: values.phone.trim(), need: values.need, type: values.type, budget: values.budget,
+        wards: dongNaiUnits.filter((_, j) => values['ward-'+j] === 'on'),
+        requirements: values.requirements, status: values.status, notes: values.notes,
+      });
+      else item.role = values.role;
+      if (i === undefined) records.push(item);
+      else records[i] = item;
+      storeCrmList(k, records);
+      save();
+    });
+}
+
+function crmDelete(k, i) {
+  if (!user || busy || !confirm('Xóa liên hệ này? Không xóa BĐS trong kho.')) return;
+  storeCrmList(k, crmList(k).filter((_, j) => j !== i));
+  save();
+}
+
+function render(){ $('nav').innerHTML=[['Kho hàng',['Kho hàng','Nhập kho','Săn hàng chính chủ']],['Danh bạ',['Khách hàng','Chủ BĐS']],['Quản lý đăng tin',['Đăng tin','AI Marketing']]].map(([label,tabs])=>`<div class="nav-group"><strong>${label}</strong><div class="nav-buttons">${tabs.map(t=>`<button class="${tab===t?'active':''}" onclick="go('${t}')">${({'Kho hàng':'Rổ hàng chung','Săn hàng chính chủ':'Tìm SP chính chủ','Đăng tin':'Trợ lý nhắc việc đăng tin','AI Marketing':'Trợ lý AI','Website':'Kênh đăng'})[t]||t}</button>`).join('')}</div></div>`).join('');let active=db.properties.filter(p=>p.status==='Đang bán');let stats=[['Đang bán',active.length],['Giá trị kho',formatVnd(active.reduce((sum,p)=>sum+(propertyPriceVnd(p)??0),0))],['Chưa phủ kênh',active.reduce((s,p)=>s+db.sites.filter(w=>!db.posts.some(x=>x.pid===p.id&&x.site===w&&['Đang đăng','Sắp hết hạn'].includes(state(x)))).length,0)],['Tin hết hạn',db.posts.filter(p=>state(p)==='Hết hạn').length],['Sắp hết hạn',db.posts.filter(p=>state(p)==='Sắp hết hạn').length]];let h='';if(tab==='Tổng quan'){h=`<section class="home-intro"><h2>Trung tâm công việc</h2><p class="muted">Tìm nguồn hàng, nhập kho và chuẩn bị nội dung đăng tin mỗi ngày.</p>${homeReminders()}<div class="home-actions">${[['01','NHẬP KHO HÀNG','Thêm sản phẩm hoặc nhập dữ liệu từ Facebook, Zalo, VDBS và website.','Nhập kho','Mở nhập kho'],['02','NGUỒN HÀNG CHÍNH CHỦ','Tìm nguồn công khai theo bộ từ khóa đã chọn.','Săn hàng chính chủ','Săn hàng'],['03','KẾ HOẠCH ĐĂNG TIN HÀNG NGÀY','Xem trạng thái đăng tin, tin cần xử lý và chuẩn bị bài mới.','Đăng tin','Quản lý đăng tin'],['04','TRA CỨU KHO HÀNG','Tìm nhanh theo mã BĐS, phường/xã, số tờ và số thửa.','Kho hàng','Tra cứu'],['05','AI MARKETING','Soạn bài Facebook, Zalo, TikTok và website.','AI Marketing','Soạn nội dung']].map(([n,title,desc,target,action])=>`<button class="home-action" onclick="go('${target}')"><span class="home-num">${n}</span><strong>${title}</strong><span class="home-desc">${desc}</span><span class="home-link">${action} →</span></button>`).join('')}</div><div class="home-extra"><button onclick="editProp()">+ Thêm BĐS thủ công</button><button onclick="go('Nhập kho')">Hàng chờ duyệt (${Array.isArray(db.importQueue)?db.importQueue.length:0})</button></div></section>`}if(tab==='Kho hàng'){h=`<section><h2>Rổ hàng chung</h2><div class="inventory-entry"><div><strong>Nhập kho hàng</strong><p class="muted">Thêm BĐS mới hoặc nhập nguồn từ Facebook, Zalo, VDBS và website.</p></div><div class="toolbar"><button class="primary" onclick="editProp()">+ Thêm BĐS</button><button onclick="go('Nhập kho')">Nhập từ nguồn / file →</button></div></div><div class="parcel-search"><strong>Tra cứu nhanh bất động sản</strong><div class="inventory-filters"><label>Loại BĐS<select onchange="typeFilter=this.value;rows()">${opts(['','Đất','Nhà','Kho xưởng','Chung cư','Chưa phân loại'],typeFilter)}</select></label><label>Giá bán<select onchange="priceFilter=this.value;rows()">${[['','Tất cả mức giá'],['2','Dưới 2 tỷ'],['3','Dưới 3 tỷ'],['4','Dưới 4 tỷ'],['5','Dưới 5 tỷ'],['over5','Trên 5 tỷ']].map(([v,l])=>`<option value="${v}" ${priceFilter===v?'selected':''}>${l}</option>`).join('')}</select></label></div><div class="parcel-fields"><label>Mã BĐS<input placeholder="Nhập mã BĐS" value="${esc(parcelCode)}" oninput="parcelInput('code',this.value)"></label></div><div class="parcel-cadastral"><strong>Tra cứu theo địa chính</strong><div class="parcel-fields"><label>Phường / xã (đơn vị hành chính mới)<select aria-label="Chọn phường hoặc xã Đồng Nai" onchange="parcelInput('ward',this.value)"><option value="">Chọn phường / xã hoặc tất cả</option><optgroup label="Phường">${dongNaiWards.map(w=>`<option value="${esc(w)}" ${parcelWard===w?'selected':''}>${esc(w)}</option>`).join('')}</optgroup><optgroup label="Xã">${dongNaiCommunes.map(w=>`<option value="${esc(w)}" ${parcelWard===w?'selected':''}>${esc(w)}</option>`).join('')}</optgroup></select></label><label>Số tờ<input placeholder="VD: 12" value="${esc(parcelSheet)}" oninput="parcelInput('sheet',this.value)"></label><label>Số thửa<input placeholder="VD: 345" value="${esc(parcelNumber)}" oninput="parcelInput('parcel',this.value)"></label><button onclick="parcelWard=parcelSheet=parcelNumber=parcelCode=priceFilter=typeFilter=filter=q='';render()">Xóa lọc</button></div><p class="muted" id="parcel-hint"></p></div><small id="parcel-count" class="muted" aria-live="polite"></small></div><div class="toolbar"><input aria-label="Tìm trong kho hàng" placeholder="Tìm tên, mã, địa chỉ, số tờ / thửa" value="${esc(q)}" oninput="q=this.value;rows()"><select id="inventory-status" onchange="filter=this.value;rows()">${opts(['','Đang bán','Đã cọc','Đã bán','Ngừng bán'],filter)}</select></div><div class="scroll" id="rows"></div></section>`}if(tab==='Đăng tin')h='<section><h2>Trợ lý nhắc việc đăng tin</h2><p>Đang tạm ngưng nhắc việc. Chưa có lịch đăng Facebook hoặc Zalo.</p><p class="muted">Không nhắc đăng website hoặc nhắc hàng ngày.</p></section>';if(tab==='Khách hàng')h=crmView('customers');if(tab==='Chủ BĐS')h=ownerInventoryView();if(tab==='Săn hàng chính chủ')h=huntView();if(tab==='Nhập kho')h='<section class="compact-entry"><button class="primary" onclick="editProp()">+ Thêm BĐS</button> <button onclick="go(\'Nhập / xuất Excel\')">Nhập / xuất Excel</button></section>'+importView();if(tab==='AI Marketing')h=assistantView();if(tab==='Website')h='<section><h2>Kênh đăng</h2><p class="muted">Mở Facebook, Zalo và website đăng tin. Đây là liên kết truy cập, chưa tự động đăng bài.</p>'+db.sites.map(s=>`<p>${esc(s)} ${siteLink(s)}</p>`).join('')+'<form onsubmit="event.preventDefault();let s=this.site.value.trim();if(s&&!db.sites.includes(s)){db.sites.push(s);save()}"><input name="site" required placeholder="Tên website"><button class="primary">Thêm kênh</button></form></section>';if(tab==='Nhập / xuất Excel')h=excelTransferView(); $('app').innerHTML=h;if(tab==='AI Marketing')assistantMode('import'); rows()}
 function opts(a,v){return a.map(x=>`<option ${x===v?'selected':''} value="${esc(x)}">${esc(x||'Tất cả')}</option>`).join('')}function rows(){if(!$('rows'))return;let h='';if(tab==='Kho hàng'){h='<table><tr><th>Ảnh / Video</th><th>Mã sản phẩm</th><th>Mô tả</th><th>Loại</th><th>Pháp lý</th><th>Phường / xã</th><th>Diện tích</th><th>Giá (VNĐ)</th><th>Trạng thái</th><th>Thao tác</th></tr>'+db.properties.filter(p=>parcelMatch(p)&&priceMatch(p)&&searchProperty(p,q)&&(!filter||p.status===filter)&&(!typeFilter||(propertyType(p.type)||'Chưa phân loại')===typeFilter)).map(p=>`<tr><td><button class="media-thumb" data-media-id="${esc(p.id)}" onclick="openPropertyMedia(${db.properties.indexOf(p)})" aria-label="Mở ảnh và video">Ảnh / Video</button></td><td><b>${esc(p.propertyCode||'Chưa đặt mã')}</b></td><td><button onclick="viewPropertyDescription(${db.properties.indexOf(p)})">Xem mô tả</button><br><button class="share-customer" onclick="sharePropertyAt(${db.properties.indexOf(p)})">Gửi khách</button><br><button class="share-customer" onclick="sharePropertyAt(${db.properties.indexOf(p)},true)">Đăng tin nhanh</button></td><td>${esc(propertyType(p.type)||'Chưa phân loại')}</td><td>${esc(legalType(p.legal)||p.legal||"—")}</td><td>${esc(savedLocation(p).ward||"—")}<div class="muted">Tờ: ${esc(p.mapSheet||'—')} · Thửa: ${esc(p.parcel||'—')}</div></td><td>${esc(p.area)} m²</td><td><b>${esc(formatVnd(propertyPriceVnd(p)))}</b></td><td>${esc(p.status)}</td><td><details class="property-more"><summary aria-label="Thao tác khác">⋯</summary><button class="delete-property" onclick="deletePropertyAt(${db.properties.indexOf(p)})">Xóa BĐS</button></details></td></tr>`).join('')+'</table>'}else{let list=db.posts.map(p=>({...p,st:state(p)}));for(let p of db.properties.filter(x=>x.status==='Đang bán'))for(let site of db.sites)if(!db.posts.some(x=>x.pid===p.id&&x.site===site))list.push({pid:p.id,site,st:'Chưa đăng'});h='<table><tr><th><input type="checkbox" aria-label="Chọn tất cả tin đang hiển thị" onchange="selectPostRows(this.checked)"></th><th>Sản phẩm</th><th>Kênh</th><th>Nhóm kênh</th><th>Trạng thái</th><th>Ngày đăng</th><th>Hết hạn</th><th>Chi phí</th><th>Thao tác</th></tr>'+list.filter(p=>!isHiddenPost(p)&&(!filter||p.st===filter)&&(!channelFilter||(channelFilter==='social'?socialChannel(p.site):!socialChannel(p.site)))).map(p=>`<tr><td><input type="checkbox" class="post-select" aria-label="Chọn tin" data-post="${esc(JSON.stringify({id:p.id||'',pid:p.pid,site:p.site}))}"></td><td>${esc(db.properties.find(x=>x.id===p.pid)?.name)}</td><td>${esc(p.site)}</td><td>${socialChannel(p.site)?'Mạng xã hội':'Website'}</td><td class="${color(p.st)}">${esc(p.st)}</td><td>${esc(p.start||'—')}</td><td>${esc(p.end||'—')}</td><td>${esc(p.cost||0)} đ</td><td><button data-site="${esc(p.site)}" onclick="editPost('${p.id||''}','${p.pid}',this.dataset.site)">${p.id?'Sửa':'Tạo tin'}</button> ${siteLink(p.site)} ${safeLink(p.url,'Xem tin')} <button class="delete-property" onclick="deleteOnePost(this)">Xóa</button></td></tr>`).join('')+'</table>'}$('rows').innerHTML=h;if(tab==='Kho hàng')loadInventoryThumbs();if(tab==='Kho hàng'&&$('parcel-hint'))$('parcel-hint').textContent=(parcelSheet.trim()||parcelNumber.trim())&&!parcelWard?'Chọn phường / xã trước để tra cứu số tờ, số thửa.':'Số tờ và số thửa được đối chiếu trong phường / xã đã chọn.';if(tab==='Kho hàng'&&$('parcel-count')){$('parcel-count').textContent=($('rows').querySelectorAll('tr').length-1)+' sản phẩm phù hợp';}}
 function field(k,l,v='',type='text'){return `<label>${l}<input name="${k}" type="${type}" value="${esc(v)}" ${type==='number'?'min="0" step="any"':''}></label>`}function sel(k,l,a,v){return `<label>${l}<select name="${k}">${opts(a,v)}</select></label>`}function modal(title,html,fn,action='Lưu'){$('dlg').innerHTML=`<form><h2>${title}</h2>${html}<div class="toolbar"><button class="primary">${action}</button><button type="button" onclick="document.getElementById('dlg').close()">Hủy</button></div></form>`;$('dlg').querySelector('form').onsubmit=e=>{e.preventDefault();if(fn(Object.fromEntries(new FormData(e.target)))!==false)$('dlg').close()};$('dlg').showModal()}
 function loadInventoryThumbs(){if(!user||!client)return;const nodes=[...document.querySelectorAll('.media-thumb')];const account=user.id;const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;observer.unobserve(entry.target);loadOneThumb(entry.target,account)}},{rootMargin:'100px'});nodes.forEach(n=>observer.observe(n));setTimeout(()=>observer.disconnect(),120000)}
