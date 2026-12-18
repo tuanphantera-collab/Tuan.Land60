@@ -22,7 +22,12 @@ const propertySections = [
     ['bathrooms', 'Phòng vệ sinh', 'number'], ]],
   ['Người gửi và liên hệ nội bộ', [
     ['senderRole', 'Vai trò người gửi', ['', 'Chủ nhà / Chủ đất', 'Đại diện', 'Môi giới', 'Khác']],
-    ['owner', 'Họ tên người gửi'], ['contact', 'Liên hệ (SĐT / Zalo / Facebook)'], ]],
+    ['owner', 'Họ tên người gửi'], ['contact', 'Liên hệ (SĐT / Zalo / Facebook)'],
+    ['phone', 'Số điện thoại người gửi', 'tel'],
+  ]],
+  ['Khách hàng', [
+    ['buyerName', 'Tên khách'], ['buyerPhone', 'Số điện thoại khách', 'tel'],
+  ]],
   ['Giá bán', [
     ['priceVnd', 'Giá bán (VNĐ)', 'number'], ]],
   ['Bài viết mô tả', [
@@ -51,10 +56,15 @@ function editProp(id, imported=null) {
     priceVnd: propertyPriceVnd(property), minimumPriceVnd: propertyPriceVnd(property, 'minimumPrice')}
     : {status: 'Đang bán', ...(imported||{})};
   values.contact = imported?.contact ?? property?.contact ?? [property?.phone,property?.contactZalo,property?.contactFacebook].filter(Boolean).join(' / ');
+  const contactNumber = String(values.contact ?? '').trim();
+  const phoneOnly = /^\+?\d{3,15}$/.test(contactNumber.replace(/[\s().-]/g, ''));
+  values.phone = imported?.phone || property?.phone || (phoneOnly ? contactNumber : '');
   values.listingContent = imported?.listingContent ?? property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
-    return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}</fieldset>`;
+    const contact = title === 'Người gửi và liên hệ nội bộ' ? contactActions('owner', 'phone')
+      : title === 'Khách hàng' ? contactActions('buyerName', 'buyerPhone') : '';
+    return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}</fieldset>`;
   }).join('');
   modal('Thông tin bất động sản', groups + '<fieldset><legend>Thư mục ảnh / video thực tế BĐS</legend><div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div><label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label><p class="muted">Tải lên sau khi lưu hồ sơ. Tối đa 50 MB/tệp.</p></fieldset>', values => {
     
@@ -82,8 +92,40 @@ function editProp(id, imported=null) {
   previewPropertyAlbum(property);
 }
 
+function contactActions(nameKey, phoneKey) {
+  return `<div class="toolbar" style="grid-column:1 / -1">
+    <button type="button" onclick="savePhoneContact(this.form, '${nameKey}', '${phoneKey}')">Lưu vào danh bạ (.vcf)</button>
+    ${typeof navigator.contacts?.select === 'function' ? `<button type="button" onclick="pickPhoneContact(this.form, '${nameKey}', '${phoneKey}')">Chọn từ danh bạ</button>` : ''}
+  </div>`;
+}
+
+function contactCard(name, phone) {
+  const fullName = String(name ?? '').trim().replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 150);
+  const number = String(phone ?? '').trim().replace(/[\s().-]/g, '');
+  if (!fullName || !/^\+?\d{3,15}$/.test(number)) return '';
+  const escapedName = fullName.replace(/[\\;,]/g, '\\$&');
+  return ['BEGIN:VCARD', 'VERSION:3.0', `N:;${escapedName};;;`, `FN:${escapedName}`, `TEL;TYPE=CELL:${number}`, 'END:VCARD', ''].join('\r\n');
+}
+
+function savePhoneContact(form, nameKey, phoneKey) {
+  const card = contactCard(form.elements.namedItem(nameKey).value, form.elements.namedItem(phoneKey).value);
+  if (!card) return alert('Nhập tên và một số điện thoại hợp lệ để tạo liên hệ.');
+  downloadFile([card], 'text/vcard;charset=utf-8', 'lien-he.vcf');
+}
+
+async function pickPhoneContact(form, nameKey, phoneKey) {
+  try {
+    const [contact] = await navigator.contacts.select(['name', 'tel'], {multiple: false});
+    if (!contact) return;
+    if (contact.name?.[0]) form.elements.namedItem(nameKey).value = contact.name[0];
+    if (contact.tel?.[0]) form.elements.namedItem(phoneKey).value = contact.tel[0];
+  } catch (error) {
+    if (error.name !== 'AbortError') alert('Chưa mở được danh bạ. Bạn có thể nhập tên và số điện thoại.');
+  }
+}
+
 function searchProperty(property, query) {
-  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
+  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook', 'buyerName', 'buyerPhone'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
