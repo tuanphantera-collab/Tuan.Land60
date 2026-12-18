@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Điền người gửi bằng Phím tắt iPhone</title>
+  <style>
+    :root { font: 16px/1.55 system-ui, sans-serif; color: #172c24; background: #f5f8f6 }
+    body { margin: 0 }
+    main { max-width: 42rem; margin: 0 auto; padding: 1.5rem 1rem 2rem }
+    h1 { font-size: clamp(1.5rem, 6vw, 2.15rem); line-height: 1.15; margin: 0 0 1rem }
+    h2 { font-size: 1.15rem; margin-top: 1.75rem }
+    ol { padding-left: 1.5rem }
+    li + li { margin-top: .65rem }
+    a { color: #124b32 }
+    label { display: block; margin: .75rem 0 .35rem }
+    textarea { width: 100%; box-sizing: border-box; min-height: 12rem; padding: .75rem; background: white; border: 1px solid #9db5a6; border-radius: .5rem; font: .85rem/1.45 monospace }
+    button { border: 0; border-radius: .45rem; background: #124b32; color: #fff; font: inherit; padding: .65rem .9rem; cursor: pointer }
+    #copy-status { margin: .5rem 0 }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Điền người gửi bằng Phím tắt iPhone</h1>
+  <p>Sau khi thiết lập, mở hồ sơ BĐS trong Safari, bấm <strong>Chia sẻ → Điền người gửi BĐS</strong> rồi chọn một liên hệ. Tên và số sẽ hiện trong form đang mở để bạn kiểm tra.</p>
+  <h2>Thiết lập một lần trên iPhone</h2>
+  <ol>
+    <li>Trong <strong>Cài đặt</strong>, tìm <strong>Phím tắt → Nâng cao</strong> rồi bật <strong>Cho phép chạy tập lệnh</strong>.</li>
+    <li>Trong ứng dụng <strong>Phím tắt</strong>, tạo phím tắt tên <strong>Điền người gửi BĐS</strong>. Bật <strong>Hiển thị trong bảng chia sẻ</strong> và chỉ chọn đầu vào <strong>Trang web Safari</strong>.</li>
+    <li>Thêm <strong>Chọn liên hệ</strong> (Select Contact) và chọn chế độ một liên hệ. Thêm hai tác vụ <strong>Lấy chi tiết của liên hệ</strong> (Get Details of Contacts), cùng lấy từ liên hệ vừa chọn. Tác vụ thứ nhất lấy <strong>Tên</strong>, tác vụ thứ hai lấy <strong>Số điện thoại</strong>.</li>
+    <li>Thêm tác vụ <strong>Văn bản</strong> (Text). Chèn biến <strong>Tên</strong> ở dòng đầu và biến <strong>Số điện thoại</strong> ở dòng sau. Thêm <strong>Mã hóa Base64</strong> (Base64 Encode) cho văn bản đó và đặt <strong>Ngắt dòng → Không</strong>.</li>
+    <li>Thêm <strong>Chạy JavaScript trên trang web</strong> (Run JavaScript on Web Page), chọn trang web đầu vào là <strong>Đầu vào phím tắt</strong>, rồi dán mã dưới đây. Trong dòng <code>const encoded</code>, thay chữ <code>KET_QUA_BASE64</code> bằng biến kết quả của tác vụ <strong>Mã hóa Base64</strong>. Giữ nguyên hai dấu nháy bao quanh biến.</li>
+  </ol>
+  <button type="button" id="copy-script">Sao chép mã Phím tắt</button>
+  <p id="copy-status" role="status"></p>
+  <label for="shortcut-script">Mã cho tác vụ chạy JavaScript</label>
+  <textarea id="shortcut-script" readonly spellcheck="false" rows="10">(() =&gt; {
+  if (location.origin !== 'https://tuan-land60.tuanphan-tera.workers.dev') {
+    return completion('Hãy chạy phím tắt từ trang Kho Hàng BĐS.');
+  }
+  const form = document.querySelector('dialog[open] form');
+  const status = form?.querySelector('[data-owner-contact-status]');
+  const nameInput = form?.querySelector('input[name="owner"]');
+  const phoneInput = form?.querySelector('input[name="contact"]');
+  if (!status || !nameInput || !phoneInput) {
+    return completion('Hãy mở form Thông tin bất động sản trước.');
+  }
+
+  let contactText;
+  try {
+    const encoded = 'KET_QUA_BASE64';
+    if (encoded === 'KET' + '_QUA_BASE64') throw Error();
+    contactText = new TextDecoder().decode(Uint8Array.from(atob(encoded), char =&gt; char.charCodeAt(0)));
+  } catch {
+    status.textContent = 'Kiểm tra biến kết quả Base64 trong Phím tắt iPhone.';
+    return completion(status.textContent);
+  }
+
+  const [nameLine = '', ...phoneLines] = contactText.split(/\r?\n/);
+  const name = nameLine.trim();
+  const phone = phoneLines.join('\n').split(/[\n,;]+/)
+    .map(value =&gt; value.trim().replace(/^tel:/i, '').replace(/[\s.()-]/g, ''))
+    .find(value =&gt; /^\+?\d{3,15}$/.test(value)) || '';
+  if (!name &amp;&amp; !phone) {
+    status.textContent = 'Liên hệ đã chọn chưa có tên hoặc số điện thoại.';
+    return completion(status.textContent);
+  }
+
+  nameInput.value = name;
+  phoneInput.value = phone;
+  status.textContent = phone ? 'Đã điền liên hệ từ Phím tắt iPhone.'
+    : 'Đã điền tên từ Phím tắt iPhone. Liên hệ chưa có số điện thoại.';
+  return completion();
+})();</textarea>
+  <h2>Thử điền trên iPhone</h2>
+  <p>Dùng tài khoản thử và mở form <strong>Thông tin bất động sản</strong> trong Safari. Chạy phím tắt từ menu chia sẻ, chọn một liên hệ thử, rồi kiểm tra <strong>Họ tên người gửi</strong> và <strong>Liên hệ</strong>. Bấm <strong>Hủy</strong> để kết thúc lượt thử.</p>
+  <p><a href="https://support.apple.com/en-gb/guide/shortcuts/apdb71a01d93/9.0/ios/26">Cách thiết lập tác vụ JavaScript trong Phím tắt của Apple</a></p>
+</main>
+<script>
+  document.getElementById('copy-script').addEventListener('click', async () => {
+    const source = document.getElementById('shortcut-script');
+    const status = document.getElementById('copy-status');
+    try {
+      await navigator.clipboard.writeText(source.value);
+      status.textContent = 'Đã sao chép mã.';
+    } catch {
+      source.focus();
+      source.select();
+      status.textContent = 'Mã đã được chọn. Bấm Sao chép trên bàn phím hoặc trong menu của iPhone.';
+    }
+  });
+</script>
+</body>
+</html>
