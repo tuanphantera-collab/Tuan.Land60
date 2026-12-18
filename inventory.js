@@ -42,7 +42,7 @@ function propertyField(property, [key, label, kind]) {
   if (kind === 'textarea') {
     return `<label>${label}<textarea name="${key}" rows="3">${esc(value)}</textarea></label>`;
   }
-  return field(key, label, value, kind);
+  return field(key, key === 'contact' ? 'Liên hệ (SĐT / Email / Zalo / Facebook)' : label, value, kind);
 }
 
 function editProp(id, imported=null) {
@@ -106,6 +106,7 @@ function editProp(id, imported=null) {
     }).finally(() => media.setSaving(false));
     return false;
   });
+  setupSenderDirectory($('dlg').querySelector('form'), editorId);
   media = setupInlinePropertyMedia(editorId);
   previewPropertyAlbum(property, media.canLeave);
 }
@@ -294,10 +295,121 @@ function contactActions(nameKey, phoneKey) {
   </div>`;
 }
 
+function senderDirectoryEntries(properties, owners, customers, editorId) {
+  const unique = new Map();
+  function add(name, source, values) {
+    name = String(name ?? '').trim().replace(/\s+/g, ' ');
+    const nameKey = lookupKey(name);
+    if (!nameKey) return;
+    const channels = new Map();
+    for (const value of values) {
+      if (typeof value !== 'string') continue;
+      for (const part of value.split(/\s+\/\s+|\r?\n/)) {
+        const contact = part.trim();
+        if (contact) channels.set(contactPhone(contact) || contact.toLowerCase(), contact);
+      }
+    }
+    const exactName = name.normalize('NFC').toLowerCase();
+    const key = JSON.stringify([exactName, [...channels.keys()].sort()]);
+    if (!unique.has(key)) unique.set(key, {name, nameKey, exactName, contact: [...channels.values()].join(' / '), source});
+  }
+  for (const [source, people] of [['Chủ BĐS', owners], ['Khách hàng', customers]]) {
+    for (const person of people) {
+      add(person.name, source, [person.phone, person.contact, person.email, person.contactEmail,
+        person.contactZalo, person.contactFacebook, person.facebook]);
+    }
+  }
+  for (const property of properties) {
+    if (property.id === editorId) continue;
+    const stored = property.contact == null
+      ? [property.phone, property.email, property.contactEmail, property.contactZalo, property.contactFacebook]
+      : [property.contact];
+    add(property.owner, 'Nguồn hàng', stored);
+  }
+  return [...unique.values()];
+}
+
+function matchSenderDirectory(entries, name) {
+  const exactName = String(name ?? '').trim().replace(/\s+/g, ' ').normalize('NFC').toLowerCase();
+  const key = lookupKey(exactName);
+  if (!key) return {exact: [], suggestions: []};
+  const literal = entries.filter(entry => entry.exactName === exactName);
+  const exact = literal.length ? literal : entries.filter(entry => entry.nameKey === key);
+  const words = key.split(/\s+/);
+  const exactEntries = new Set(exact);
+  const suggestions = [...exact, ...entries.filter(entry => !exactEntries.has(entry)
+    && words.every(word => entry.nameKey.split(/\s+/).some(part => part.startsWith(word))))];
+  return {exact, suggestions};
+}
+
+function setupSenderDirectory(form, editorId) {
+  const owner = form.elements.namedItem('owner');
+  const contact = form.elements.namedItem('contact');
+  const list = form.querySelector('[data-sender-directory]');
+  const status = form.querySelector('[data-sender-directory-status]');
+  const entries = senderDirectoryEntries(db.properties, crmList('owners'), crmList('customers'), editorId);
+  let auto = null;
+  let manualContact = false;
+
+  owner.autocomplete = 'off';
+  toggleSuggestions([]);
+  function toggleSuggestions(entries) {
+    list.replaceChildren();
+    list.hidden = !entries.length;
+    for (const entry of entries.slice(0, 8)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = entry.name + ' · ' + (entry.contact || 'Chưa có liên hệ') + ' (' + entry.source + ')';
+      button.onclick = () => {
+        owner.value = entry.name;
+        auto = {previous: auto?.previous ?? contact.value, value: entry.contact};
+        contact.value = entry.contact;
+        manualContact = false;
+        toggleSuggestions([]);
+        status.textContent = entry.contact ? 'Đã điền liên hệ từ Danh bạ Kho hàng.' : 'Người này chưa có thông tin liên hệ.';
+      };
+      list.append(button);
+    }
+  }
+
+  owner.addEventListener('input', () => {
+    if (auto) {
+      if (contact.value === auto.value) contact.value = auto.previous;
+      else manualContact = true;
+      auto = null;
+    }
+    const {exact, suggestions} = matchSenderDirectory(entries, owner.value);
+    if (exact.length === 1 && exact[0].contact && !manualContact) {
+      auto = {previous: contact.value, value: exact[0].contact};
+      contact.value = auto.value;
+      toggleSuggestions([]);
+      status.textContent = 'Đã điền liên hệ từ Danh bạ Kho hàng.';
+      return;
+    }
+    toggleSuggestions(suggestions);
+    status.textContent = exact.length > 1 ? 'Có người trùng tên. Chọn đúng liên hệ bên dưới.'
+      : exact.length === 1 && !exact[0].contact ? 'Người này chưa có thông tin liên hệ.'
+      : suggestions.length ? 'Chọn một liên hệ trong Danh bạ Kho hàng.' : '';
+  });
+  contact.addEventListener('input', () => {
+    auto = null;
+    manualContact = Boolean(contact.value.trim());
+  });
+  form.addEventListener('sendercontactselected', () => {
+    auto = null;
+    manualContact = true;
+    toggleSuggestions([]);
+    status.textContent = '';
+  });
+}
+
 function ownerContactActions() {
   const directPicker = typeof navigator.contacts?.select === 'function';
   const pickerAction = directPicker ? 'onclick="pickPhoneContact(this.form, \'owner\', \'contact\', true)"' : 'disabled';
-  return '<div style="grid-column:1 / -1"><div class="toolbar">'
+  return '<div style="grid-column:1 / -1">'
+    + '<div class="toolbar" data-sender-directory hidden aria-label="Gợi ý liên hệ"></div>'
+    + '<p class="muted" data-sender-directory-status aria-live="polite"></p>'
+    + '<div class="toolbar">'
     + '<button type="button" '+pickerAction+'>Chọn danh bạ điện thoại</button>'
     + '<label>Tệp danh bạ (.vcf)<input type="file" accept=".vcf,text/vcard,text/x-vcard" onchange="readOwnerContactFile(this)"></label></div>'
     + (directPicker ? '' : '<p class="muted">Bạn có thể mở bằng Chrome trên Android để chọn trực tiếp từ danh bạ.</p>')
@@ -324,6 +436,7 @@ function showOwnerContact(form, name, phone) {
   }
   form.elements.namedItem('owner').value = name;
   form.elements.namedItem('contact').value = phone;
+  form.dispatchEvent(new Event('sendercontactselected'));
   status.textContent = name && phone ? 'Đã điền tên và số điện thoại.'
     : name ? 'Đã điền tên. Liên hệ này chưa có số điện thoại được chia sẻ.'
     : 'Đã điền số điện thoại. Bạn có thể bổ sung tên.';
