@@ -204,24 +204,10 @@ function setupInlinePropertyMedia(id) {
 }
 
 function contactActions(nameKey, phoneKey) {
+  if (typeof navigator.contacts?.select !== 'function') return '';
   return `<div class="toolbar" style="grid-column:1 / -1">
-    <button type="button" onclick="savePhoneContact(this.form, '${nameKey}', '${phoneKey}')">Lưu vào danh bạ (.vcf)</button>
-    ${typeof navigator.contacts?.select === 'function' ? `<button type="button" onclick="pickPhoneContact(this.form, '${nameKey}', '${phoneKey}')">Chọn từ danh bạ</button>` : ''}
+    <button type="button" onclick="pickPhoneContact(this.form, '${nameKey}', '${phoneKey}')">Chọn từ danh bạ</button>
   </div>`;
-}
-
-function contactCard(name, phone) {
-  const fullName = String(name ?? '').trim().replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 150);
-  const number = String(phone ?? '').trim().replace(/[\s().-]/g, '');
-  if (!fullName || !/^\+?\d{3,15}$/.test(number)) return '';
-  const escapedName = fullName.replace(/[\\;,]/g, '\\$&');
-  return ['BEGIN:VCARD', 'VERSION:3.0', `N:;${escapedName};;;`, `FN:${escapedName}`, `TEL;TYPE=CELL:${number}`, 'END:VCARD', ''].join('\r\n');
-}
-
-function savePhoneContact(form, nameKey, phoneKey) {
-  const card = contactCard(form.elements.namedItem(nameKey).value, form.elements.namedItem(phoneKey).value);
-  if (!card) return alert('Nhập tên và một số điện thoại hợp lệ để tạo liên hệ.');
-  downloadFile([card], 'text/vcard;charset=utf-8', 'lien-he.vcf');
 }
 
 async function pickPhoneContact(form, nameKey, phoneKey) {
