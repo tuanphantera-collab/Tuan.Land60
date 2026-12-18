@@ -66,8 +66,24 @@ function editProp(id, imported=null) {
       : title === 'Khách hàng' ? contactActions('buyerName', 'buyerPhone') : '';
     return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}</fieldset>`;
   }).join('');
-  modal('Thông tin bất động sản', groups + '<fieldset><legend>Thư mục ảnh / video thực tế BĐS</legend><div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div><label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label><p class="muted">Tải lên sau khi lưu hồ sơ. Tối đa 50 MB/tệp.</p></fieldset>', values => {
-    
+  const editorId = property?.id || uid();
+  let media;
+  modal('Thông tin bất động sản', groups + `
+    <fieldset>
+      <legend>Thư mục ảnh / video thực tế BĐS</legend>
+      <div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div>
+      <label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label>
+      <p class="muted">Tối đa 50 MB/tệp.</p>
+      <p id="inline-media-status" role="status"></p>
+      <ul id="inline-media-uploaded" hidden></ul>
+      <div class="toolbar">
+        <button type="button" id="inline-media-retry" hidden>Thử tải lại</button>
+        <button type="button" id="inline-media-skip" hidden>Bỏ tệp tải lỗi</button>
+      </div>
+    </fieldset>`, values => {
+    if (busy || !user || !media.canSave()) return false;
+    const stored = db.properties.find(item => item.id === editorId);
+    if (property && !stored) {alert('Không tìm thấy BĐS để lưu.'); return false;}
     values.propertyCode = String(values.propertyCode ?? '').trim();
     if (values.propertyCode && db.properties.some(p => p.id !== property?.id && String(p.propertyCode ?? '').trim().toLowerCase() === values.propertyCode.toLowerCase())) { alert('Mã BĐS đã tồn tại.'); return false; }
     values.priceVnd=String(values.priceVnd??'').replace(/\./g,'');
@@ -82,14 +98,109 @@ function editProp(id, imported=null) {
     if (!values.legal && property?.legal && !legalType(property.legal)) delete values.legal;
     // Keep the former billion-denominated keys readable by an older installation.
     Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9});
-    const files = Array.from($('inline-media').files);
-    const id = property?.id || uid();
-    if (property) Object.assign(property, values);
-    else db.properties.push({...values, id});
-    save().then(async()=>{if(!files.length)return;if(!committed.properties.some(p=>p.id===id)||JSON.stringify(db)!==JSON.stringify(committed))return alert('Chưa lưu hồ sơ, chưa tải ảnh.');const errors=[];let ok=0;for(const f of files){if(!/^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type)||f.size>50*1024*1024){errors.push(f.name);continue;}try{const path=user.id+'/'+id+'/marketing/'+crypto.randomUUID()+'__'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-100);const {error}=await client.storage.from(mediaBucket).upload(path,f,{contentType:f.type,upsert:false});if(error)throw error;ok++;}catch(e){errors.push(f.name+': '+e.message)}}alert('Đã tải '+ok+' tệp. '+errors.join(' | '));});
-
+    media.setSaving(true);
+    if (stored) Object.assign(stored, values);
+    else db.properties.push({...values, id: editorId});
+    save().then(saved => {
+      if (!saved) return;
+      media.keep();
+      $('dlg').close();
+    }).finally(() => media.setSaving(false));
+    return false;
   });
-  previewPropertyAlbum(property);
+  media = setupInlinePropertyMedia(editorId);
+  previewPropertyAlbum(property, media.canLeave);
+}
+
+function setupInlinePropertyMedia(id) {
+  const dlg = $('dlg');
+  const saveButton = dlg.querySelector('form button.primary');
+  const cancelButton = saveButton.parentElement.querySelector('button[type="button"]');
+  const picked = $('inline-media');
+  const status = $('inline-media-status');
+  const list = $('inline-media-uploaded');
+  const retry = $('inline-media-retry');
+  const skip = $('inline-media-skip');
+  const root = user.id + '/' + id + '/marketing/';
+  const storage = client.storage.from(mediaBucket);
+  const uploaded = [];
+  const supported = /^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i;
+  let failures = [];
+  let uploading = false;
+  let saving = false;
+  let kept = false;
+
+  function updateControls() {
+    const locked = uploading || saving;
+    picked.disabled = cancelButton.disabled = locked;
+    saveButton.disabled = locked || failures.length > 0;
+    retry.hidden = !failures.some(entry => entry.retryable);
+    skip.hidden = failures.length === 0;
+    retry.disabled = skip.disabled = locked;
+  }
+
+  function showResult() {
+    status.textContent = failures.length ? failures.map(entry => entry.file.name + ': ' + entry.reason).join(' | ')
+      : uploaded.length ? 'Đã tải ' + uploaded.length + ' tệp. Có thể bấm Lưu.' : '';
+    updateControls();
+  }
+
+  async function uploadFiles(files, retainedFailures = []) {
+    if (!files.length || uploading || saving) return;
+    uploading = true;
+    failures = [...retainedFailures];
+    updateControls();
+    for (const [index, file] of files.entries()) {
+      status.textContent = 'Đang tải ' + (index + 1) + '/' + files.length + ' tệp…';
+      if (!supported.test(file.type) || file.size > 50 * 1024 * 1024) {
+        failures.push({file, retryable: false, reason: 'Định dạng không hỗ trợ hoặc quá 50 MB.'});
+        continue;
+      }
+      const name = crypto.randomUUID() + '__' + file.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
+      const path = root + name;
+      try {
+        const {error} = await storage.upload(path, file, {contentType: file.type, upsert: false});
+        if (error) throw error;
+        uploaded.push(path);
+        const item = document.createElement('li');
+        item.textContent = file.name;
+        list.append(item);
+        list.hidden = false;
+      } catch (error) {
+        failures.push({file, retryable: true, reason: error.message || 'Tải lên thất bại.'});
+      }
+    }
+    uploading = false;
+    showResult();
+  }
+
+  picked.onchange = () => {
+    const files = Array.from(picked.files);
+    picked.value = '';
+    if (files.length) return uploadFiles([...failures.map(entry => entry.file), ...files]);
+  };
+  retry.onclick = () => uploadFiles(failures.filter(entry => entry.retryable).map(entry => entry.file),
+    failures.filter(entry => !entry.retryable));
+  skip.onclick = () => {failures = []; showResult();};
+  const cancel = event => {if (uploading || saving) event.preventDefault();};
+  dlg.addEventListener('cancel', cancel);
+  dlg.addEventListener('close', async () => {
+    dlg.removeEventListener('cancel', cancel);
+    if (kept || !uploaded.length) return;
+    try {
+      const {error} = await storage.remove(uploaded);
+      if (error) throw error;
+    } catch {
+      alert('Chưa dọn được ảnh tải lên của phiên chỉnh sửa đã hủy.');
+    }
+  }, {once: true});
+
+  return {
+    canSave: () => !uploading && !saving && failures.length === 0,
+    canLeave: () => !uploading && !saving,
+    setSaving(value) {saving = value; updateControls();},
+    keep() {kept = true;},
+  };
 }
 
 function contactActions(nameKey, phoneKey) {
@@ -263,11 +374,11 @@ async function sharePropertyAt(index,quickPost=false){
  try{if(!/^[a-zA-Z0-9_-]+$/.test(p.id))throw Error('Mã nội bộ không hợp lệ');let offset=0;while(active()){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!active())return;for(const f of data||[]){if(!f.id||!(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)))continue;const label=document.createElement('label'),check=document.createElement('input'),img=document.createElement('img');check.type='checkbox';check.checked=false;img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:90px;object-fit:cover;border-radius:8px';label.append(img,check,document.createTextNode((p.coverImage?f.name===p.coverImage:entries.length===0)?'Ảnh đại diện':'Chọn ảnh'));photo.append(label);entries.push({name:f.name,mime:f.metadata?.mimetype,check});check.onchange=prepare;const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(active()&&signed.data?.signedUrl)img.src=signed.data.signedUrl}if(!data||data.length<100)break;offset+=100}if(active())await prepare()}catch(e){if(active()){status.textContent='Không tải được album: '+e.message;send.disabled=!navigator.share}}
 }
 
-async function previewPropertyAlbum(p){
+async function previewPropertyAlbum(p, canLeave = () => true){
  const box=$('property-album-preview');if(!box)return;
- if(!p){box.textContent='Ảnh sẽ được lưu vào thư mục riêng sau khi lưu BĐS.';return}
+ if(!p){box.textContent='Chọn ảnh hoặc video để tải lên trước khi lưu BĐS.';return}
  const account=user.id,storage=client.storage.from(mediaBucket),root=account+'/'+p.id+'/marketing';
- const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;$('dlg').close();openPropertyMedia(db.properties.findIndex(x=>x.id===p.id))};box.append(open);const share=document.createElement('button');share.type='button';share.textContent='Gửi ảnh';share.style.gridColumn='1/-1';share.onclick=()=>{if(!confirm('Mở chọn ảnh gửi khách? Các chỉnh sửa chưa lưu sẽ không được giữ.'))return;$('dlg').close();sharePropertyAt(db.properties.findIndex(x=>x.id===p.id))};box.append(share);
+ const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!canLeave()||!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;$('dlg').close();openPropertyMedia(db.properties.findIndex(x=>x.id===p.id))};box.append(open);const share=document.createElement('button');share.type='button';share.textContent='Gửi ảnh';share.style.gridColumn='1/-1';share.onclick=()=>{if(!canLeave()||!confirm('Mở chọn ảnh gửi khách? Các chỉnh sửa chưa lưu sẽ không được giữ.'))return;$('dlg').close();sharePropertyAt(db.properties.findIndex(x=>x.id===p.id))};box.append(share);
  const status=document.createElement('span');status.style.gridColumn='1/-1';status.textContent='Đang tải album...';box.append(status);
  try{let offset=0,count=0;while(box.isConnected&&user?.id===account){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!box.isConnected||user?.id!==account)return;for(const f of data||[]){if(!f.id)continue;count++;const item=document.createElement('div');item.style.cssText='min-width:0;overflow:hidden';const name=document.createElement('small');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');name.style.overflowWrap='anywhere';if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:85px;object-fit:cover;border-radius:8px';item.append(img);const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(box.isConnected&&user?.id===account&&signed.data?.signedUrl)img.src=signed.data.signedUrl}else{const v=document.createElement('div');v.textContent='▶ Video / tệp';item.append(v)}item.append(name);box.append(item)}if(!data||data.length<100)break;offset+=100}status.textContent=count?count+' tệp trong album thực tế':'Chưa có ảnh / video trong thư mục.'}catch(e){status.textContent='Không đọc được thư mục: '+e.message}
 }
