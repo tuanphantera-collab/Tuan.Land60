@@ -51,12 +51,12 @@ function editProp(id, imported=null) {
   const values = property ? {...property, type: propertyType(property.type), legal: legalType(property.legal),
     priceVnd: propertyPriceVnd(property), minimumPriceVnd: propertyPriceVnd(property, 'minimumPrice')}
     : {status: 'Đang bán', ...(imported||{})};
-  values.contact = imported?.contact || property?.contact ||
+  values.contact = (imported?.contact || property?.contact) ??
     [imported?.phone || property?.phone, property?.contactZalo, property?.contactFacebook].filter(Boolean).join(' / ');
   values.listingContent = imported?.listingContent ?? property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
-    const contact = title === 'Người gửi và liên hệ nội bộ' ? contactActions('owner', 'contact') : '';
+    const contact = title === 'Người gửi và liên hệ nội bộ' ? ownerContactActions() : '';
     return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}</fieldset>`;
   }).join('');
   const editorId = property?.id || uid();
@@ -294,15 +294,125 @@ function contactActions(nameKey, phoneKey) {
   </div>`;
 }
 
-async function pickPhoneContact(form, nameKey, phoneKey) {
+function ownerContactActions() {
+  const directPicker = typeof navigator.contacts?.select === 'function';
+  const pickerAction = directPicker ? 'onclick="pickPhoneContact(this.form, \'owner\', \'contact\', true)"' : 'disabled';
+  return '<div style="grid-column:1 / -1"><div class="toolbar">'
+    + '<button type="button" '+pickerAction+'>Chọn danh bạ điện thoại</button>'
+    + '<label>Tệp danh bạ (.vcf)<input type="file" accept=".vcf,text/vcard,text/x-vcard" onchange="readOwnerContactFile(this)"></label></div>'
+    + (directPicker ? '' : '<p class="muted">Bạn có thể mở bằng Chrome trên Android để chọn trực tiếp từ danh bạ.</p>')
+    + '<details><summary>Dán liên hệ từ Zalo</summary><label>Tên và số điện thoại từ Zalo'
+    + '<textarea rows="3" maxlength="500" data-zalo-contact placeholder="Dán tên và số điện thoại (nếu có), mỗi mục một dòng"></textarea></label>'
+    + '<button type="button" onclick="applyZaloOwnerContact(this.form)">Điền vào hồ sơ</button></details>'
+    + '<p class="muted" data-owner-contact-status role="status"></p></div>';
+}
+
+function contactPhone(value) {
+  const phone = String(value ?? '').trim().replace(/^tel:/i, '').replace(/[\s.()-]/g, '');
+  return /^\+?\d{3,15}$/.test(phone) ? phone : '';
+}
+
+function showOwnerContact(form, name, phone) {
+  if (!form.isConnected || !form.closest('dialog')?.open) return;
+  const status = form.querySelector('[data-owner-contact-status]');
+  name = String(name ?? '').replace(/\s+/g, ' ').trim();
+  phone = contactPhone(phone);
+  if (!name && !phone) {
+    status.textContent = 'Không tìm thấy tên hoặc số điện thoại trong thông tin đã chọn.';
+    return;
+  }
+  form.elements.namedItem('owner').value = name;
+  form.elements.namedItem('contact').value = phone;
+  status.textContent = name && phone ? 'Đã điền tên và số điện thoại.'
+    : name ? 'Đã điền tên. Liên hệ này chưa có số điện thoại được chia sẻ.'
+    : 'Đã điền số điện thoại. Bạn có thể bổ sung tên.';
+}
+
+async function pickPhoneContact(form, nameKey, phoneKey, ownerForm = false) {
   try {
     const [contact] = await navigator.contacts.select(['name', 'tel'], {multiple: false});
-    if (!contact) return;
+    if (!contact || !form.isConnected) return;
+    if (ownerForm) {
+      showOwnerContact(form, contact.name?.find(value => value.trim()), contact.tel?.find(contactPhone));
+      return;
+    }
     if (contact.name?.[0]) form.elements.namedItem(nameKey).value = contact.name[0];
     if (contact.tel?.[0]) form.elements.namedItem(phoneKey).value = contact.tel[0];
   } catch (error) {
-    if (error.name !== 'AbortError') alert('Chưa mở được danh bạ. Bạn có thể nhập tên và số điện thoại.');
+    if (error.name === 'AbortError' || !form.isConnected) return;
+    if (ownerForm) form.querySelector('[data-owner-contact-status]').textContent = 'Chưa mở được danh bạ điện thoại. Bạn có thể chọn tệp .vcf hoặc dán liên hệ từ Zalo.';
+    else alert('Chưa mở được danh bạ. Bạn có thể nhập tên và số điện thoại.');
   }
+}
+
+function singleVCardContact(text) {
+  const cards = [...text.replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '').matchAll(/^BEGIN:VCARD[ \t]*\n([\s\S]*?)^END:VCARD[ \t]*$/gim)];
+  if (cards.length !== 1) throw Error('Chọn tệp .vcf chứa đúng một liên hệ.');
+  const fields = cards[0][1].split('\n');
+  const values = key => fields.flatMap(line => {
+    const separator = line.indexOf(':');
+    if (separator < 0 || line.slice(0, separator).split(';')[0].split('.').pop().toUpperCase() !== key) return [];
+    const value = line.slice(separator + 1);
+    if (!/;ENCODING=QUOTED-PRINTABLE(?:;|$)/i.test(line.slice(0, separator))) return [value];
+    const bytes = [];
+    for (const segment of value.match(/=[0-9a-f]{2}|[^]/gi) || []) {
+      if (segment.length === 3 && segment[0] === '=') bytes.push(parseInt(segment.slice(1), 16));
+      else bytes.push(...new TextEncoder().encode(segment));
+    }
+    return [new TextDecoder().decode(Uint8Array.from(bytes))];
+  });
+  const unescape = value => value.replace(/\\([nN,;\\])/g, (_, escaped) => /n/i.test(escaped) ? ' ' : escaped);
+  let name = values('FN')[0];
+  if (!name) {
+    const parts = [...(values('N')[0] || '').matchAll(/((?:\\.|[^;\\])*)(?:;|$)/g)].map(match => match[1]);
+    const [family, given, middle, prefix, suffix] = parts;
+    name = [prefix, given, middle, family, suffix].filter(Boolean).join(' ');
+  }
+  return {name: unescape(name), phone: values('TEL').map(value => contactPhone(unescape(value))).find(Boolean) || ''};
+}
+
+async function readOwnerContactFile(input) {
+  const form = input.form;
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  const status = form.querySelector('[data-owner-contact-status]');
+  try {
+    if (file.size > 128 * 1024) throw Error('Tệp liên hệ quá lớn. Chọn một liên hệ rồi xuất riêng tệp .vcf.');
+    const {name, phone} = singleVCardContact(await file.text());
+    showOwnerContact(form, name, phone);
+  } catch (error) {
+    if (form.isConnected) status.textContent = error.message;
+  }
+}
+
+function zaloContactFromText(text) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const nameLabel = /^(?:họ\s*(?:và\s*)?tên(?:\s*zalo)?|tên(?:\s*zalo)?|zalo\s*name)\s*[:：-]\s*/i;
+  const phoneLabel = /^(?:sđt|sdt|số\s*(?:điện\s*thoại|đt)|điện\s*thoại|phone|tel)\s*[:：]?\s*/i;
+  let name = '', phone = '';
+  for (const line of lines) {
+    if (nameLabel.test(line)) {
+      name = line.replace(nameLabel, '').trim();
+      continue;
+    }
+    const number = contactPhone(line.replace(phoneLabel, ''));
+    if (number) {
+      phone ||= number;
+      continue;
+    }
+    if (phoneLabel.test(line)) continue;
+    const link = line.match(/^(?:https?:\/\/)?(?:www\.)?zalo\.me\/((?:0|\+84)\d{8,10})(?:[/?#].*)?$/i);
+    if (link) phone ||= contactPhone(link[1]);
+    else if (!/^(?:https?:\/\/|zalo\.me\/|www\.)/i.test(line) && /[\p{L}]/u.test(line)) name ||= line;
+  }
+  return {name, phone};
+}
+
+function applyZaloOwnerContact(form) {
+  const text = form.querySelector('[data-zalo-contact]').value;
+  const {name, phone} = zaloContactFromText(text);
+  showOwnerContact(form, name, phone);
 }
 
 function searchProperty(property, query) {
