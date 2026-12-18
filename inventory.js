@@ -110,6 +110,85 @@ function editProp(id, imported=null) {
   previewPropertyAlbum(property, media.canLeave);
 }
 
+
+const supportedPropertyMedia = /^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i;
+const propertyMediaLimit = 50 * 1024 * 1024;
+
+async function listAlbumFiles(storage, folder) {
+  const files = [];
+  for (let offset = 0; ; offset += 100) {
+    const {data, error} = await storage.list(folder, {limit: 100, offset, sortBy: {column: 'name', order: 'asc'}});
+    if (error) throw error;
+    files.push(...(data || []).filter(file => file.id));
+    if (!data || data.length < 100) return files;
+  }
+}
+
+function albumFileSize(file) {
+  const size = file.metadata?.size;
+  return size != null && size !== '' && Number.isSafeInteger(Number(size)) && Number(size) >= 0 ? Number(size) : null;
+}
+
+async function mediaFingerprint(blob) {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return blob.size + ':' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function albumFingerprint(storage, folder, file) {
+  const {data, error} = await storage.download(folder + '/' + file.name);
+  if (error) throw error;
+  if (!data) throw Error('Không đọc được nội dung tệp ' + file.name);
+  return mediaFingerprint(data);
+}
+
+async function prepareAlbumUpload(storage, folder) {
+  const existing = await listAlbumFiles(storage, folder);
+  const fingerprints = new Set();
+  const checked = new Map();
+  return async file => {
+    const fingerprint = await mediaFingerprint(file);
+    if (fingerprints.has(fingerprint)) return null;
+    for (const candidate of existing) {
+      const size = albumFileSize(candidate);
+      if (size !== null && size !== file.size) continue;
+      let candidateFingerprint = checked.get(candidate.name);
+      if (!candidateFingerprint) {
+        candidateFingerprint = await albumFingerprint(storage, folder, candidate);
+        checked.set(candidate.name, candidateFingerprint);
+        fingerprints.add(candidateFingerprint);
+      }
+      if (candidateFingerprint === fingerprint) return null;
+    }
+    const name = crypto.randomUUID() + '__' + file.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
+    const path = folder + '/' + name;
+    const {error} = await storage.upload(path, file, {contentType: file.type, upsert: false});
+    if (error) throw error;
+    fingerprints.add(fingerprint);
+    return path;
+  };
+}
+
+async function findAlbumDuplicates(storage, folder, report) {
+  const files = await listAlbumFiles(storage, folder);
+  const counts = new Map();
+  for (const file of files) {
+    const size = albumFileSize(file);
+    counts.set(size, (counts.get(size) || 0) + 1);
+  }
+  const candidates = counts.has(null) ? files : files.filter(file => counts.get(albumFileSize(file)) > 1);
+  candidates.sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0) || a.name.localeCompare(b.name));
+  const kept = new Map();
+  const duplicates = [];
+  for (const [i, file] of candidates.entries()) {
+    report(i + 1, candidates.length);
+    const fingerprint = await albumFingerprint(storage, folder, file);
+    const newer = kept.get(fingerprint);
+    if (newer) duplicates.push({file, kept: newer});
+    else kept.set(fingerprint, file);
+  }
+  return duplicates;
+}
+
 function setupInlinePropertyMedia(id) {
   const dlg = $('dlg');
   const saveButton = dlg.querySelector('form button.primary');
@@ -119,10 +198,10 @@ function setupInlinePropertyMedia(id) {
   const list = $('inline-media-uploaded');
   const retry = $('inline-media-retry');
   const skip = $('inline-media-skip');
-  const root = user.id + '/' + id + '/marketing/';
+  const folder = user.id + '/' + id + '/marketing';
   const storage = client.storage.from(mediaBucket);
   const uploaded = [];
-  const supported = /^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i;
+  const skipped = new Set();
   let failures = [];
   let uploading = false;
   let saving = false;
@@ -138,8 +217,12 @@ function setupInlinePropertyMedia(id) {
   }
 
   function showResult() {
-    status.textContent = failures.length ? failures.map(entry => entry.file.name + ': ' + entry.reason).join(' | ')
-      : uploaded.length ? 'Đã tải ' + uploaded.length + ' tệp. Có thể bấm Lưu.' : '';
+    const result = [];
+    if (uploaded.length) result.push('Đã tải ' + uploaded.length + ' tệp.');
+    if (skipped.size) result.push('Bỏ qua ' + skipped.size + ' tệp trùng nội dung.');
+    if (failures.length) result.push(failures.map(entry => entry.file.name + ': ' + entry.reason).join(' | '));
+    else if (result.length) result.push('Có thể bấm Lưu.');
+    status.textContent = result.join(' ');
     updateControls();
   }
 
@@ -148,17 +231,20 @@ function setupInlinePropertyMedia(id) {
     uploading = true;
     failures = [...retainedFailures];
     updateControls();
+    let upload;
     for (const [index, file] of files.entries()) {
-      status.textContent = 'Đang tải ' + (index + 1) + '/' + files.length + ' tệp…';
-      if (!supported.test(file.type) || file.size > 50 * 1024 * 1024) {
+      status.textContent = 'Đang kiểm tra và tải ' + (index + 1) + '/' + files.length + ' tệp…';
+      if (!supportedPropertyMedia.test(file.type) || file.size > propertyMediaLimit) {
         failures.push({file, retryable: false, reason: 'Định dạng không hỗ trợ hoặc quá 50 MB.'});
         continue;
       }
-      const name = crypto.randomUUID() + '__' + file.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
-      const path = root + name;
       try {
-        const {error} = await storage.upload(path, file, {contentType: file.type, upsert: false});
-        if (error) throw error;
+        upload ||= await prepareAlbumUpload(storage, folder);
+        const path = await upload(file);
+        if (!path) {
+          skipped.add(file);
+          continue;
+        }
         uploaded.push(path);
         const item = document.createElement('li');
         item.textContent = file.name;
@@ -267,14 +353,16 @@ async function openPropertyMedia(index) {
   if (!user || busy) return;
   const p = db.properties[index];
   if (!p || !/^[a-zA-Z0-9_-]+$/.test(p.id)) return;
-  const root = user.id + '/' + p.id;
+  const account = user.id;
+  const root = account + '/' + p.id;
   const dlg = $('dlg');
   dlg.classList.add('album-dialog');dlg.addEventListener('close',()=>dlg.classList.remove('album-dialog'),{once:true});
-  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><p>'+esc(p.name)+'</p><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><div class="toolbar"><button class="primary" id="media-upload">Tải lên</button><button id="media-send">Gửi ảnh/video đã chọn</button><button id="media-download">Tải tệp đã chọn</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
+  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><p>'+esc(p.name)+'</p><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><div class="toolbar"><button class="primary" id="media-upload">Tải lên</button><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-send">Gửi ảnh/video đã chọn</button><button id="media-download">Tải tệp đã chọn</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
   let working = false; const selected=new Map(); const send=$('media-send'),download=$('media-download');
-  const lock = v => {working=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;send.disabled=v;download.disabled=v;};
+  const dedup = $('media-dedup');
+  const lock = v => {working=v; dedup.disabled=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;send.disabled=v;download.disabled=v;};
   const cancel = e => {if(working)e.preventDefault();};
   dlg.addEventListener('cancel',cancel);
   dlg.addEventListener('close',()=>dlg.removeEventListener('cancel',cancel),{once:true});
@@ -313,18 +401,90 @@ async function openPropertyMedia(index) {
   send.onclick=async()=>{if(working)return;lock(true);shareReady.hidden=true;prepared=[];try{prepared=await chosenFiles();shareReady.hidden=false;status.textContent='Đã chuẩn bị '+prepared.length+' tệp. Bấm Mở bảng chia sẻ.'}catch(e){status.textContent=e.message}finally{lock(false)}};
   list.addEventListener('change',()=>{prepared=[];shareReady.hidden=true});
   download.onclick=async()=>{if(working)return;lock(true);try{for(const f of await chosenFiles())downloadFile([f],f.type,f.name)}catch(e){status.textContent=e.message}finally{lock(false)}};
-  upload.onclick=async()=>{
-    if(working||!files.files.length)return;
-    lock(true);let ok=0,errors=[];
-    try{
-      for(const f of Array.from(files.files)){
-        if(!/^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i.test(f.type)||f.size>50*1024*1024){errors.push(f.name+': định dạng không hỗ trợ hoặc quá 50 MB');continue;}
-        const name=crypto.randomUUID()+'__'+f.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g,'_').slice(-100);
-        const {error}=await storage.upload(root+'/'+kind.value+'/'+name,f,{contentType:f.type,upsert:false});
-        if(error)errors.push(f.name+': '+error.message);else ok++;
+  dedup.onclick = async () => {
+    if (working || busy) return;
+    lock(true);
+    status.textContent = 'Đang kiểm tra ảnh/video quảng cáo…';
+    const folder = root + '/marketing';
+    try {
+      const duplicates = await findAlbumDuplicates(storage, folder, (n, total) => {
+        status.textContent = 'Đang đối chiếu ' + n + '/' + total + ' tệp…';
+      });
+      if (!duplicates.length) {
+        status.textContent = 'Không tìm thấy ảnh/video trùng nội dung.';
+        return;
       }
-      files.value='';await refresh();status.textContent='Đã tải '+ok+' tệp. '+errors.join(' | ');
-    }catch(e){status.textContent='Đã tải '+ok+' tệp. '+e.message;}finally{lock(false);}
+      const count = duplicates.length;
+      if (!confirm('Tìm thấy ' + count + ' bản trùng trong album quảng cáo. Xóa các bản cũ và giữ bản mới nhất của mỗi tệp?')) {
+        status.textContent = 'Đã hủy. Album chưa thay đổi.';
+        return;
+      }
+      if (busy || user?.id !== account) throw Error('Phiên làm việc đã thay đổi. Mở lại album để thử lại.');
+      const property = db.properties.find(item => item.id === p.id);
+      if (!property) throw Error('Không tìm thấy BĐS.');
+      const cover = duplicates.find(entry => entry.file.name === property.coverImage);
+      if (cover) {
+        property.coverImage = cover.kept.name;
+        if (!await save()) throw Error('Chưa chuyển được ảnh đại diện. Chưa xóa tệp.');
+        p.coverImage = property.coverImage;
+      }
+      let removed = 0;
+      try {
+        for (let i = 0; i < duplicates.length; i += 100) {
+          const paths = duplicates.slice(i, i + 100).map(entry => folder + '/' + entry.file.name);
+          const {data, error} = await storage.remove(paths);
+          if (error) throw error;
+          removed += data?.length ?? 0;
+        }
+      } finally {
+        await refresh();
+      }
+      status.textContent = removed === count ? 'Đã xóa ' + removed + ' bản trùng và giữ bản mới nhất.'
+        : 'Đã xác nhận xóa ' + removed + '/' + count + ' bản trùng. Có thể quét lại album.';
+    } catch (error) {
+      status.textContent = 'Chưa dọn xong album: ' + error.message;
+    } finally {
+      lock(false);
+    }
+  };
+  upload.onclick = async () => {
+    if (working || !files.files.length) return;
+    lock(true);
+    let added = 0, skipped = 0;
+    const errors = [];
+    const folder = root + '/' + kind.value;
+    let uploadMarketing;
+    try {
+      for (const file of Array.from(files.files)) {
+        if (!supportedPropertyMedia.test(file.type) || file.size > propertyMediaLimit) {
+          errors.push(file.name + ': định dạng không hỗ trợ hoặc quá 50 MB');
+          continue;
+        }
+        status.textContent = 'Đang kiểm tra và tải ' + file.name + '…';
+        try {
+          if (kind.value === 'marketing') {
+            uploadMarketing ||= await prepareAlbumUpload(storage, folder);
+            if (await uploadMarketing(file)) added++;
+            else skipped++;
+          } else {
+            const name = crypto.randomUUID() + '__' + file.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
+            const {error} = await storage.upload(folder + '/' + name, file, {contentType: file.type, upsert: false});
+            if (error) throw error;
+            added++;
+          }
+        } catch (error) {
+          errors.push(file.name + ': ' + error.message);
+        }
+      }
+      files.value = '';
+      await refresh();
+    } catch (error) {
+      errors.push(error.message);
+    } finally {
+      status.textContent = 'Đã tải ' + added + ' tệp. ' +
+        (skipped ? 'Bỏ qua ' + skipped + ' tệp trùng nội dung. ' : '') + errors.join(' | ');
+      lock(false);
+    }
   };
   dlg.showModal();lock(true);try{await refresh();}catch(e){status.textContent='Chưa truy cập được kho ảnh: '+e.message;}finally{lock(false);}
 }
