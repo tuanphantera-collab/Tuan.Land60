@@ -191,14 +191,14 @@ function crmEdit(k, i) {
     </div></fieldset>` : '';
   const customerDetails = customer
     ? field('phone','Số điện thoại khách',person.phone,'tel') + contactActions('name','phone')
-      + field('contact','Liên hệ khác (Zalo / Facebook)',person.contact)
+      + field('contact','Liên hệ khác (Email / Zalo / Facebook)',person.contact)
       + sel('need','Nhu cầu',['Mua','Thuê','Đầu tư'],person.need || 'Mua')
       + sel('type','Loại BĐS',propertyTypes,person.type)
       + sel('budget','Khoảng ngân sách',crmBudgets,person.budget) + area
       + field('requirements','Yêu cầu khác',person.requirements)
       + sel('status','Trạng thái',['Khách mới','Đang tư vấn','Đã xem BĐS','Đã cọc','Đã giao dịch'],person.status || 'Khách mới')
       + '<label>Ghi chú<textarea name="notes">'+esc(person.notes || '')+'</textarea></label>'
-    : field('contact','SĐT / Zalo / Facebook',person.contact)
+    : field('contact','SĐT / Email / Zalo / Facebook',person.contact)
       + sel('role','Vai trò',['Chính chủ','Đại diện','Môi giới'],person.role || 'Chính chủ');
   modal(customer ? 'Thông tin khách hàng' : 'Thông tin chủ BĐS',
     field('name',customer ? 'Tên khách' : 'Họ tên',person.name) + customerDetails + propertyChoices, values => {
