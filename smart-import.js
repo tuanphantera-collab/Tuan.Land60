@@ -13,7 +13,29 @@ async function readXlsxRows(file){
  const bytes=new Uint8Array(await file.arrayBuffer()),v=new DataView(bytes.buffer);let end=-1;for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--)if(v.getUint32(i,true)===0x06054b50){end=i;break}if(end<0)throw Error('Excel không hợp lệ');
  let off=v.getUint32(end+16,true),entries=v.getUint16(end+10,true),parts={};const decoder=new TextDecoder();
  for(let i=0;i<entries;i++){if(v.getUint32(off,true)!==0x02014b50)throw Error('ZIP không hợp lệ');const method=v.getUint16(off+10,true),size=v.getUint32(off+20,true),plain=v.getUint32(off+24,true),n=v.getUint16(off+28,true),extra=v.getUint16(off+30,true),comment=v.getUint16(off+32,true),local=v.getUint32(off+42,true),name=decoder.decode(bytes.slice(off+46,off+46+n));off+=46+n+extra+comment;if(!/^xl\/(worksheets\/sheet1\.xml|sharedStrings\.xml)$/.test(name))continue;if(plain>12000000)throw Error('Sheet quá lớn');const start=local+30+v.getUint16(local+26,true)+v.getUint16(local+28,true);let data=bytes.slice(start,start+size);if(method===8)data=new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());else if(method!==0)throw Error('Định dạng nén chưa hỗ trợ');if(data.length>12000000)throw Error('Sheet quá lớn');parts[name]=decoder.decode(data)}
- const xml=s=>new DOMParser().parseFromString(s,'application/xml');if(!parts['xl/worksheets/sheet1.xml'])throw Error('Không tìm thấy worksheet 1');const shared=parts['xl/sharedStrings.xml']?[...xml(parts['xl/sharedStrings.xml']).getElementsByTagName('si')].map(x=>[...x.getElementsByTagName('t')].map(t=>t.textContent).join('')):[];const rows=[];for(const row of xml(parts['xl/worksheets/sheet1.xml']).getElementsByTagName('row')){const num=Number(row.getAttribute('r'));if(!num||num>10000)continue;const a=[];for(const cell of row.getElementsByTagName('c')){const col=(cell.getAttribute('r')||'').match(/^[A-Z]+/)?.[0];if(!col||col.length!==1)continue;const t=cell.getAttribute('t'),val=cell.getElementsByTagName('v')[0]?.textContent||'';a[col.charCodeAt(0)-65]=t==='s'?shared[Number(val)]||'':t==='inlineStr'?[...cell.getElementsByTagName('t')].map(x=>x.textContent).join(''):val}rows[num-1]=a}return rows;
+ const parseXml = contents => new DOMParser().parseFromString(contents, 'application/xml');
+ const elements = (parent, name) => [...parent.getElementsByTagNameNS('*', name)];
+ const text = parent => elements(parent, 't').map(node => node.textContent).join('');
+ const sheet = parts['xl/worksheets/sheet1.xml'];
+ if (!sheet) throw Error('Không tìm thấy worksheet 1');
+ const strings = parts['xl/sharedStrings.xml'];
+ const shared = strings ? elements(parseXml(strings), 'si').map(text) : [];
+ const rows = [];
+ for (const row of elements(parseXml(sheet), 'row')) {
+   const num = Number(row.getAttribute('r'));
+   if (!num || num > 10000) continue;
+   const values = [];
+   for (const cell of elements(row, 'c')) {
+     const col = (cell.getAttribute('r') || '').match(/^[A-Z]+/)?.[0];
+     if (!col || col.length !== 1) continue;
+     const type = cell.getAttribute('t');
+     const value = elements(cell, 'v')[0]?.textContent || '';
+     values[col.charCodeAt(0) - 65] = type === 's' ? shared[Number(value)] || ''
+       : type === 'inlineStr' ? text(cell) : value;
+   }
+   rows[num - 1] = values;
+ }
+ return rows;
 }
 async function importVdbsFile(){if(!user||busy)return;const f=$('vdbs-import').files[0];if(!f)return alert('Chọn file');if(f.size>10000000)return alert('File tối đa 10 MB');const unit=$('import-unit').value;try{let items=[];if(/\.txt$/i.test(f.name)){items=(await f.text()).split(/\r?\n/).map(x=>sourceURL(x,'Website BĐS')).filter(Boolean).map(url=>({source:'VDBS',url}))}else{const rows=/\.xlsx$/i.test(f.name)?await readXlsxRows(f):parseCSV((await f.text()).replace(/^\ufeff/,''));items=rows.slice(2).filter(a=>a&&String(a[8]||a[9]||'').trim()).map(a=>{const area=Number(a[5]),raw=Number(a[7]),price=raw*(unit==='Triệu/m²'?area*1e6:unit==='Triệu đồng'?1e6:unit==='Tỷ đồng'?1e9:1);return {source:'VDBS',name:String(a[8]||'').trim(),summary:String(a[9]||''),ward:String(a[3]||''),street:String(a[4]||''),area:area>0?area:'',floors:a[6]||'',priceVnd:Number.isSafeInteger(Math.round(price))&&price>0?Math.round(price):'',listingPhone:String(a[10]||''),listingPhotos:String(a[11]||''),length:a[12]||'',width:a[13]||''}})}if(!user||busy)return;const queue=importQueue().slice(),seen=new Set([...queue,...db.properties].map(p=>p.url||p.sourceUrl||[p.name,p.area,p.priceVnd].join('|')));let added=0;for(const p of items.slice(0,2000)){const k=p.url||[p.name,p.area,p.priceVnd].join('|');if(seen.has(k))continue;seen.add(k);queue.push(p);added++}if(!added)return alert('Không có dòng mới phù hợp.');db.importQueue=queue;save();alert('Đã đưa '+added+' nguồn vào hàng chờ.')}catch(e){alert('Không đọc được file: '+e.message)}}
 function reviewImport(i){if(!user||busy)return;const p=importQueue()[i];if(!p)return;modal('Duyệt dữ liệu nhập kho',field('name','Tên sản phẩm',p.name||'')+sel('type','Loại BĐS',propertyTypes,'')+field('province','Tỉnh / thành phố',dongNaiCity)+field('ward','Xã / phường',p.ward||'')+field('area','Diện tích (m²)',p.area||'','number')+field('priceVnd','Giá chào (VNĐ)',p.priceVnd||'','number')+'<label>Mô tả<textarea name="summary" rows="5">'+esc(p.summary||'')+'</textarea></label><p class="muted">Hồ sơ nhập từ nguồn ngoài cần xác minh; không tự đăng tin.</p>',v=>{if(!v.name.trim()){alert('Nhập tên sản phẩm');return false}if(!normalizeLocation(v))return false;if(db.properties.some(x=>(p.url&&x.sourceUrl===p.url)||(lookupKey(x.name)===lookupKey(v.name)&&String(x.area||'')===String(v.area||'')))){alert('Nghi trùng với sản phẩm hiện có. Kiểm tra kho trước.');return false}const price=validVnd(v.priceVnd);db.properties.push({...p,...v,priceVnd:price,price:price===null?'':price/1e9,id:uid(),status:'Ngừng bán',sourceUrl:p.url||'',importReview:'Chờ xác minh'});db.importQueue=importQueue().filter((_,j)=>j!==i);save()})}
