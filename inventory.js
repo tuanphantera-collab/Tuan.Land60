@@ -304,6 +304,7 @@ function ownerContactActions() {
     + '<details><summary>Dán liên hệ từ Zalo</summary><label>Tên và số điện thoại từ Zalo'
     + '<textarea rows="3" maxlength="500" data-zalo-contact placeholder="Dán tên và số điện thoại (nếu có), mỗi mục một dòng"></textarea></label>'
     + '<button type="button" onclick="applyZaloOwnerContact(this.form)">Điền vào hồ sơ</button></details>'
+    + '<p><a href="iphone-contact.html" target="_blank" rel="noopener">Thiết lập Phím tắt iPhone</a></p>'
     + '<p class="muted" data-owner-contact-status role="status"></p></div>';
 }
 
