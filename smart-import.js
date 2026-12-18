@@ -47,6 +47,17 @@ function inventoryExcelColumns() {
   });
 }
 
+function downloadInventoryExcelTemplate() {
+  const fields = inventoryExcelColumns();
+  const headers = fields.map(([, label]) => label);
+  const columns = fields.map(([key, label]) => ({
+    width: key === 'listingContent' ? 44 : Math.max(12, label.length + 4),
+    text: ['propertyCode', 'mapSheet', 'parcel', 'contact'].includes(key),
+  }));
+  const data = buildXlsxWorkbook([headers], {sheetName: 'Nhập kho', columnCount: headers.length, columns});
+  downloadFile(data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Mau-nhap-kho-BDS.xlsx');
+}
+
 function parseInventoryExcel(rows, existing) {
   const columns = inventoryExcelColumns();
   const headers = rows[0] || [];

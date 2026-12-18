@@ -67,6 +67,10 @@ function xmlText(value) {
 }
 
 function vdbsWorkbook(rows) {
+  return buildXlsxWorkbook(rows, {sheetName: 'Nhập tin VDBS', columnCount: vdbsHeaders.length});
+}
+
+function buildXlsxWorkbook(rows, {sheetName, columnCount, columns = []}) {
   const sheetRows = rows.map((row, rowIndex) => {
     const number = rowIndex + 1;
     const cells = row.map((value, index) => {
@@ -77,16 +81,36 @@ function vdbsWorkbook(rows) {
     }).join('');
     return `<row r="${number}">${cells}</row>`;
   }).join('');
+  const lastColumn = String.fromCharCode(64 + columnCount);
+  const bookViews = columns.length ? '<bookViews><workbookView/></bookViews>' : '';
+  const sheetViews = columns.length
+    ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : '';
+  const sheetCols = columns.length ? '<cols>' + columns.map(({width, text}, i) =>
+    `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"${text ? ' style="1"' : ''}/>`).join('') + '</cols>' : '';
+  const hasTextStyle = columns.some(column => column.text);
+  const styleType = hasTextStyle ? '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' : '';
+  const styleRelation = hasTextStyle ? `<Relationship Id="rId2" Type="${relationshipNamespace}/styles" Target="styles.xml"/>` : '';
+  const styles = hasTextStyle ? {
+    'xl/styles.xml': `<styleSheet xmlns="${sheetNamespace}">
+      <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+      <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+      <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+      <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+      <cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
+      <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+    </styleSheet>`,
+  } : {};
   return zipTextFiles({
     '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
       <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
       <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-      <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+      <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${styleType}
     </Types>`,
     '_rels/.rels': `<Relationships xmlns="${packageRelationships}"><Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    'xl/workbook.xml': `<workbook xmlns="${sheetNamespace}" xmlns:r="${relationshipNamespace}"><sheets><sheet name="Nhập tin VDBS" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${packageRelationships}"><Relationship Id="rId1" Type="${relationshipNamespace}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
-    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${sheetNamespace}"><dimension ref="A1:N${rows.length}"/><sheetData>${sheetRows}</sheetData></worksheet>`,
+    'xl/workbook.xml': `<workbook xmlns="${sheetNamespace}" xmlns:r="${relationshipNamespace}">${bookViews}<sheets><sheet name="${xmlText(sheetName).replace(/"/g, '&quot;')}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${packageRelationships}"><Relationship Id="rId1" Type="${relationshipNamespace}/worksheet" Target="worksheets/sheet1.xml"/>${styleRelation}</Relationships>`,
+    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${sheetNamespace}"><dimension ref="A1:${lastColumn}${rows.length}"/>${sheetViews}${sheetCols}<sheetData>${sheetRows}</sheetData></worksheet>`,
+    ...styles,
   });
 }
 
