@@ -49,6 +49,25 @@ function savedLocation(item) {
   return {province: dongNaiCity, ward: dongNaiUnit(ward) || bienHoa};
 }
 
+function generatedPropertyCode(ward, mapSheet, parcel) {
+  const unit = lookupKey(ward).replace(/^(?:(?:phuong|xa|thi tran)\s+|[px]\.\s*)/, '');
+  const initials = (unit.match(/[a-z]+/g) || []).map(word => word[0]).join('').toUpperCase();
+  const sheet = String(mapSheet ?? '').trim().toUpperCase();
+  const lot = String(parcel ?? '').trim().toUpperCase();
+  const cadastralNumber = /^\d+[A-Z]*(?:[/-][A-Z0-9]+)*$/;
+  return initials && cadastralNumber.test(sheet) && cadastralNumber.test(lot) ? initials + sheet + '.' + lot : '';
+}
+
+function propertyCodeKey(value) {
+  return String(value ?? '').trim().toUpperCase()
+    .replace(/^([A-Z]+)0*(\d+[A-Z]*(?:[/-][A-Z0-9]+)*)\.0*(\d+[A-Z]*(?:[/-][A-Z0-9]+)*)$/, '$1$2.$3');
+}
+
+function inventoryPropertyCodeKeys(item) {
+  const code = generatedPropertyCode(savedLocation(item).ward, item.mapSheet, item.parcel);
+  return [item.propertyCode, code].map(propertyCodeKey).filter(Boolean);
+}
+
 function propertyLocation(item) {
   const {province, ward} = savedLocation(item);
   return [ward, province].filter(Boolean).join(', ');
