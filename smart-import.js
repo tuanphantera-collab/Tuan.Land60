@@ -196,7 +196,7 @@ const landImageLabels = {
  width:'Ngang (m)', legal:'Pháp lý', landUse:'Mục đích sử dụng đất',
  floorArea:'Diện tích sàn (m²)', floors:'Số tầng',
 };
-const landPhotoLabels = {certificate:'Giấy chứng nhận',diagram:'Sơ đồ thửa đất'};
+const landPhotoLimit = 4;
 
 async function prepareLandPhoto(file) {
  if(!file.type.startsWith('image/')||file.size>20*1024*1024)throw Error('Chọn ảnh dưới 20 MB. Nếu iPhone không đọc được ảnh, thử JPG hoặc chụp màn hình phần cần đọc.');
@@ -228,12 +228,16 @@ async function prepareLandPhoto(file) {
 function landImageDraft(response,photos){
  const fields={...response.fields};
  const notes=[];
+ if(Array.isArray(response.unreadable)&&response.unreadable.length){
+  notes.push('Chưa đọc được ảnh số '+response.unreadable.join(', ')+'.');
+ }
  const missing=Array.isArray(response.missing)?response.missing:[];
  if(missing.length)notes.push('Chưa đọc được: '+missing.map(key=>landImageLabels[key]).filter(Boolean).join(', ')+'.');
  const conflicts=Array.isArray(response.conflicts)?response.conflicts:[];
  for(const conflict of conflicts){
   if(!Object.hasOwn(landImageLabels,conflict.key))continue;
-  notes.push(landImageLabels[conflict.key]+' khác nhau. Giấy chứng nhận: '+conflict.certificate+'; sơ đồ: '+conflict.diagram+'.');
+  const info=conflict.readings.map(reading=>'Ảnh '+reading.image+': '+reading.value).join('; ');
+  notes.push(landImageLabels[conflict.key]+' khác nhau. '+info+'.');
  }
  if(fields.addressText){
   notes.push('Địa chỉ thửa đất trên giấy: '+fields.addressText+'.');
@@ -257,8 +261,11 @@ function landImageDraft(response,photos){
  if(!fields.width&&!conflicts.some(conflict=>conflict.key==='width'))notes.push('Chưa điền số ngang. Chỉ lấy khi ảnh ghi rõ ngang hoặc mặt tiền.');
  const heading='<section data-land-image-review><h3>Bản nháp AI từ ảnh</h3><p>Đối chiếu số tờ, số thửa và diện tích với ảnh trước khi bấm Lưu.</p>';
  const issues=notes.length?'<ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>':'';
- const previews=Object.entries(photos).map(([kind,src])=>'<figure style="margin:12px 0"><figcaption>'+landPhotoLabels[kind]+'</figcaption>'
-  +'<img style="max-width:100%;height:auto" loading="lazy" src="'+esc(src)+'" alt="'+landPhotoLabels[kind]+' đã gửi để đọc"></figure>').join('');
+ const previews=photos.map(({name,src},i)=>{
+  const label='Ảnh '+(i+1)+' · '+name;
+  return '<figure style="margin:12px 0"><figcaption>'+esc(label)+'</figcaption>'
+   +'<img style="max-width:100%;height:auto" loading="lazy" src="'+esc(src)+'" alt="'+esc(label)+'"></figure>';
+ }).join('');
  return {fields,review:heading+issues+'<details><summary>Xem ảnh để đối chiếu</summary>'+previews+'</details></section>'};
 }
 
@@ -267,30 +274,28 @@ function openLandImageImport(){
  const account=user.id,dlg=$('dlg');
  const controller=new AbortController();
  modal('AI đọc ảnh giấy đất',
-  '<label>Ảnh giấy chứng nhận<input id="land-certificate" type="file" accept="image/*"></label>'
-  +'<label>Ảnh sơ đồ thửa đất<input id="land-diagram" type="file" accept="image/*"></label>'
-  +'<p class="muted">Có thể chọn một hoặc cả hai ảnh. Cắt hoặc che tên, CCCD, mã QR và chi tiết riêng không cần đọc. Ảnh được gửi tới OpenAI để điền bản nháp. Muốn lưu giấy tờ, bạn thêm riêng vào hồ sơ.</p>'
+  '<label>Chọn ảnh<input id="land-photos" type="file" accept="image/*" multiple></label>'
+  +'<p class="muted">Chọn tối đa '+landPhotoLimit+' ảnh giấy chứng nhận, sơ đồ hoặc các trang liên quan của cùng một thửa đất. Cắt hoặc che tên, CCCD, mã QR và chi tiết riêng không cần đọc. Ảnh được gửi tới OpenAI để điền bản nháp.</p>'
   +'<p id="land-image-status" role="status"></p>',
   ()=>{
-   const inputs={certificate:$('land-certificate'),diagram:$('land-diagram')};
+   const input=$('land-photos');
    const status=$('land-image-status'),button=dlg.querySelector('form button.primary');
-   const files=Object.entries(inputs).map(([kind,input])=>[kind,input.files[0]]).filter(([,file])=>file);
-   if(!files.length){status.textContent='Chọn ít nhất một ảnh.';return false;}
+   const files=Array.from(input.files);
+   if(!files.length||files.length>landPhotoLimit){status.textContent='Chọn từ 1 đến '+landPhotoLimit+' ảnh.';return false;}
    if(button.disabled)return false;
-   button.disabled=true;
-   for(const input of Object.values(inputs))input.disabled=true;
+   input.disabled=button.disabled=true;
    status.textContent='AI đang đọc ảnh…';
    (async()=>{
     try{
      const {data,error}=await client.auth.getSession();
      if(error||!data.session||data.session.user.id!==account)throw Error('Đăng nhập lại để dùng AI.');
-     const photos={};
-     for(const [kind,file] of files)photos[kind]=await prepareLandPhoto(file);
+     const photos=[];
+     for(const file of files)photos.push({name:file.name,src:await prepareLandPhoto(file)});
      if(controller.signal.aborted||user?.id!==account)return;
      const res=await fetch('/api/extract-land-images',{
       method:'POST',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token},
-      body:JSON.stringify(photos),signal:controller.signal,
+      body:JSON.stringify({images:photos.map(photo=>photo.src)}),signal:controller.signal,
      });
      const output=await res.json();
      if(!res.ok)throw Error(output.error||'Chưa đọc được ảnh.');
@@ -303,8 +308,7 @@ function openLandImageImport(){
     }catch(error){
      if(!controller.signal.aborted&&status.isConnected)status.textContent=error.message;
     }finally{
-     button.disabled=false;
-     for(const input of Object.values(inputs))input.disabled=false;
+     input.disabled=button.disabled=false;
     }
    })();
    return false;
