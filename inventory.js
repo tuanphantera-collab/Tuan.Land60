@@ -62,7 +62,7 @@ function propertyField(property, [key, label, kind]) {
   return field(key, key === 'contact' ? 'Liên hệ (SĐT / Email / Zalo / Facebook)' : label, value, kind);
 }
 
-function editProp(id, imported=null) {
+function editProp(id, imported=null, review='') {
   if (!user || busy) return;
   const property = db.properties.find(item => item.id === id);
   const values = property ? {...property, type: propertyType(property.type), legal: legalType(property.legal),
@@ -78,7 +78,7 @@ function editProp(id, imported=null) {
   }).join('');
   const editorId = property?.id || uid();
   let media;
-  modal('Thông tin bất động sản', groups + `
+  modal('Thông tin bất động sản', review + groups + `
     <fieldset>
       <legend>Thư mục ảnh / video thực tế BĐS</legend>
       <div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div>
@@ -125,6 +125,10 @@ function editProp(id, imported=null) {
     }).finally(() => media.setSaving(false));
     return false;
   });
+  if (review) {
+    const reviewPanel = $('dlg').querySelector('[data-land-image-review]');
+    $('dlg').addEventListener('close', () => reviewPanel?.remove(), {once:true});
+  }
   setupSenderDirectory($('dlg').querySelector('form'), editorId);
   media = setupInlinePropertyMedia(editorId);
   previewPropertyAlbum(property, media.canLeave);
