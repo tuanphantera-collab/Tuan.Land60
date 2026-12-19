@@ -9,19 +9,22 @@ const propertySections = [
   ['Thửa đất và diện tích', [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
     ['landArea', 'Diện tích đất (m²)', 'number'],
-    ['floorArea', 'Diện tích sàn (m²)', 'number'],
     ['width', 'Ngang (m)', 'number'],
-    ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
   ['Pháp lý', [
     ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ]],
-  ['Đường và công năng', [
-    ['roadWidth', 'Đường trước BĐS (m)', 'number'], 
-    ['roadConnection', 'Loại đường', ['', 'Đường thông', 'Đường cụt']],
+  ['Nhà ở', [
+    ['floorArea', 'Diện tích sàn (m²)', 'number'],
     ['floors', 'Số tầng', 'number'], ['bedrooms', 'Phòng ngủ', 'number'],
-    ['bathrooms', 'Phòng vệ sinh', 'number'], ]],
+    ['bathrooms', 'Phòng vệ sinh', 'number'],
+    ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
+  ]],
+  ['Đường', [
+    ['roadWidth', 'Đường trước BĐS (m)', 'number'],
+    ['roadConnection', 'Loại đường', ['', 'Đường thông', 'Đường cụt']],
+  ]],
   ['Người gửi và liên hệ nội bộ', [
-    ['senderRole', 'Vai trò người gửi', ['', 'Chủ nhà / Chủ đất', 'Đại diện', 'Môi giới', 'Khác']],
+    ['senderRole', 'Vai trò người gửi', ['', 'Chủ', 'Môi giới']],
     ['owner', 'Họ tên người gửi'], ['contact', 'Liên hệ (SĐT / Zalo / Facebook)'],
   ]],
   ['Giá bán', [
@@ -30,8 +33,22 @@ const propertySections = [
     ['listingContent', 'Bài viết mô tả', 'textarea'], ]],
 ];
 
+function senderRoleChoice(value) {
+  const key = lookupKey(value).replace(/\s*\/\s*/g, ' / ');
+  if (['chu', 'chinh chu', 'chu nha', 'chu dat', 'chu nha / chu dat'].includes(key)) return 'Chủ';
+  if (key === 'moi gioi') return 'Môi giới';
+  return '';
+}
+
 function propertyField(property, [key, label, kind]) {
   const value = property[key] ?? '';
+  if (key === 'width') return field(key, label, value, kind).replace('<label>', '<label style="grid-column:1">');
+  if (key === 'senderRole') {
+    const selected = senderRoleChoice(value);
+    const options = kind.map(option => '<option value="'+esc(option)+'"'+(option === selected ? ' selected' : '')+'>'+esc(option || 'Chọn vai trò')+'</option>').join('');
+    const previous = value && !selected ? '<small class="muted">Vai trò đã lưu: '+esc(value)+'</small>' : '';
+    return '<label>'+label+'<select name="senderRole">'+options+'</select>'+previous+'</label>';
+  }
   if(key==='priceVnd') return `<label>Giá bán (VNĐ)<input name="priceVnd" inputmode="numeric" value="${esc(value===''?'':formatVnd(validVnd(value)).replace(' VNĐ',''))}" oninput="this.value=this.value.replace(/[^0-9]/g,'').replace(/\\B(?=(\\d{3})+(?!\\d))/g,'.')" placeholder="4.950.000.000"></label>`;
   if (Array.isArray(kind)) {
     const options = value && !kind.includes(value) ? [...kind, value] : kind;
@@ -89,6 +106,8 @@ function editProp(id, imported=null) {
     if (property?.ward && values.ward !== property.ward && !property.legacyWard) values.legacyWard = property.ward;
     if (!values.type && property?.type && !propertyType(property.type)) delete values.type;
     if (!values.legal && property?.legal && !legalType(property.legal)) delete values.legal;
+    if (!values.senderRole && stored?.senderRole && !senderRoleChoice(stored.senderRole)) delete values.senderRole;
+    else if (!stored && !values.senderRole && imported?.senderRole && !senderRoleChoice(imported.senderRole)) values.senderRole = imported.senderRole;
     // Keep the former billion-denominated keys readable by an older installation.
     Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9});
     media.setSaving(true);
@@ -410,6 +429,7 @@ function ownerContactActions() {
     + '<div class="toolbar" data-sender-directory hidden aria-label="Gợi ý liên hệ"></div>'
     + '<p class="muted" data-sender-directory-status aria-live="polite"></p>'
     + '<div class="toolbar">'
+    + '<button type="button" onclick="callSenderPhone(this.form)">Gọi nhanh</button>'
     + '<button type="button" '+pickerAction+'>Chọn danh bạ điện thoại</button>'
     + '<label>Tệp danh bạ (.vcf)<input type="file" accept=".vcf,text/vcard,text/x-vcard" onchange="readOwnerContactFile(this)"></label></div>'
     + (directPicker ? '' : '<p class="muted">Bạn có thể mở bằng Chrome trên Android để chọn trực tiếp từ danh bạ.</p>')
@@ -423,6 +443,27 @@ function ownerContactActions() {
 function contactPhone(value) {
   const phone = String(value ?? '').trim().replace(/^tel:/i, '').replace(/[\s.()-]/g, '');
   return /^\+?\d{3,15}$/.test(phone) ? phone : '';
+}
+
+function senderCallNumber(value) {
+  for (const entry of String(value ?? '').split(/\s+\/\s+|[,;\r\n]+/)) {
+    const candidate = entry.trim().replace(/^(?:sđt|sdt|số điện thoại|điện thoại|zalo)\s*[:：]?\s*/i, '');
+    const zaloPhone = candidate.match(/^(?:https?:\/\/)?(?:www\.)?zalo\.me\/((?:0|\+84)\d{8,10})(?:[/?#].*)?$/i);
+    const number = contactPhone(zaloPhone?.[1] || candidate);
+    if (number) return number;
+  }
+  return '';
+}
+
+function callSenderPhone(form) {
+  const number = senderCallNumber(form.elements.namedItem('contact')?.value);
+  const status = form.querySelector('[data-owner-contact-status]');
+  if (!number) {
+    status.textContent = 'Chưa có số điện thoại để gọi nhanh.';
+    return;
+  }
+  status.textContent = '';
+  location.href = 'tel:' + number;
 }
 
 function showOwnerContact(form, name, phone) {

@@ -41,10 +41,15 @@ async function importVdbsFile(){if(!user||busy)return;const f=$('vdbs-import').f
 function reviewImport(i){if(!user||busy)return;const p=importQueue()[i];if(!p)return;modal('Duyệt dữ liệu nhập kho',field('name','Tên sản phẩm',p.name||'')+sel('type','Loại BĐS',propertyTypes,'')+field('province','Tỉnh / thành phố',dongNaiCity)+field('ward','Xã / phường',p.ward||'')+field('area','Diện tích (m²)',p.area||'','number')+field('priceVnd','Giá chào (VNĐ)',p.priceVnd||'','number')+'<label>Mô tả<textarea name="summary" rows="5">'+esc(p.summary||'')+'</textarea></label><p class="muted">Hồ sơ nhập từ nguồn ngoài cần xác minh; không tự đăng tin.</p>',v=>{if(!v.name.trim()){alert('Nhập tên sản phẩm');return false}if(!normalizeLocation(v))return false;if(db.properties.some(x=>(p.url&&x.sourceUrl===p.url)||(lookupKey(x.name)===lookupKey(v.name)&&String(x.area||'')===String(v.area||'')))){alert('Nghi trùng với sản phẩm hiện có. Kiểm tra kho trước.');return false}const price=validVnd(v.priceVnd);db.properties.push({...p,...v,priceVnd:price,price:price===null?'':price/1e9,id:uid(),status:'Ngừng bán',sourceUrl:p.url||'',importReview:'Chờ xác minh'});db.importQueue=importQueue().filter((_,j)=>j!==i);save()})}
 
 function inventoryExcelColumns() {
-  return propertySections.flatMap(([section, fields]) => {
-    if (section === 'Địa chỉ') return [['province', 'Tỉnh / thành phố'], ['ward', 'Xã / phường'], ...fields];
-    return fields.map(([key, label, kind]) => [key, key === 'propertyCode' ? 'Mã BĐS' : label, kind]);
-  });
+  const fields = new Map(propertySections.flatMap(([, section]) => section).map(field => [field[0], field]));
+  fields.set('propertyCode', ['propertyCode', 'Mã BĐS']);
+  fields.set('province', ['province', 'Tỉnh / thành phố']);
+  fields.set('ward', ['ward', 'Xã / phường']);
+  // Excel keeps its original column order when the on-screen form changes.
+  const keys = ['propertyCode', 'type', 'status', 'province', 'ward', 'street', 'mapSheet', 'parcel',
+    'landArea', 'floorArea', 'width', 'direction', 'legal', 'landUse', 'roadWidth', 'roadConnection',
+    'floors', 'bedrooms', 'bathrooms', 'senderRole', 'owner', 'contact', 'priceVnd', 'listingContent'];
+  return keys.map(key => fields.get(key));
 }
 
 function downloadInventoryExcelTemplate() {
@@ -83,9 +88,12 @@ function parseInventoryExcel(rows, existing) {
     for (const [j, [key, label, kind]] of columns.entries()) {
       let value = String(row[j] ?? '').trim();
       if (value && Array.isArray(kind)) {
-        const choice = kind.find(option => option && lookupKey(option) === lookupKey(value));
-        if (!choice) errors.push(label + ' không đúng danh mục');
-        else value = choice;
+        const role = key === 'senderRole' ? senderRoleChoice(value) : '';
+        const choice = role || kind.find(option => option && lookupKey(option) === lookupKey(value));
+        if (choice) value = choice;
+        else if (key !== 'senderRole' || !['dai dien', 'khac'].includes(lookupKey(value))) {
+          errors.push(label + ' không đúng danh mục');
+        }
       }
       if (value && kind === 'number') {
         if (key === 'priceVnd') {
