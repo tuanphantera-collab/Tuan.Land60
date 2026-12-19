@@ -429,9 +429,13 @@ function ownerContactActions() {
     + '<div class="toolbar" data-sender-directory hidden aria-label="Gợi ý liên hệ"></div>'
     + '<p class="muted" data-sender-directory-status aria-live="polite"></p>'
     + '<div class="toolbar">'
-    + '<button type="button" onclick="callSenderPhone(this.form)">Gọi nhanh</button>'
+    + '<button type="button" data-sender-call-open aria-controls="sender-call-preview" aria-expanded="false" onclick="showSenderCallPreview(this.form)">Gọi nhanh</button>'
     + '<button type="button" '+pickerAction+'>Chọn danh bạ điện thoại</button>'
     + '<label>Tệp danh bạ (.vcf)<input type="file" accept=".vcf,text/vcard,text/x-vcard" onchange="readOwnerContactFile(this)"></label></div>'
+    + '<fieldset id="sender-call-preview" hidden><legend>Xác nhận số điện thoại</legend>'
+    + '<p role="status">Số sẽ mở trong trình gọi: <strong id="sender-call-number"></strong></p>'
+    + '<div class="toolbar"><button type="button" data-sender-call-cancel onclick="cancelSenderCall(this.form)">Hủy gọi</button>'
+    + '<button type="button" onclick="callSenderPhone(this.form)">Mở trình gọi</button></div></fieldset>'
     + (directPicker ? '' : '<p class="muted">Bạn có thể mở bằng Chrome trên Android để chọn trực tiếp từ danh bạ.</p>')
     + '<details><summary>Dán liên hệ từ Zalo</summary><label>Tên và số điện thoại từ Zalo'
     + '<textarea rows="3" maxlength="500" data-zalo-contact placeholder="Dán tên và số điện thoại (nếu có), mỗi mục một dòng"></textarea></label>'
@@ -455,14 +459,38 @@ function senderCallNumber(value) {
   return '';
 }
 
-function callSenderPhone(form) {
+function showSenderCallPreview(form) {
   const number = senderCallNumber(form.elements.namedItem('contact')?.value);
   const status = form.querySelector('[data-owner-contact-status]');
   if (!number) {
+    cancelSenderCall(form);
     status.textContent = 'Chưa có số điện thoại để gọi nhanh.';
     return;
   }
   status.textContent = '';
+  form.querySelector('#sender-call-number').textContent = number;
+  form.querySelector('#sender-call-preview').hidden = false;
+  form.querySelector('[data-sender-call-open]').setAttribute('aria-expanded', 'true');
+  form.querySelector('[data-sender-call-cancel]').focus();
+}
+
+function cancelSenderCall(form) {
+  form.querySelector('#sender-call-preview').hidden = true;
+  form.querySelector('#sender-call-number').textContent = '';
+  const trigger = form.querySelector('[data-sender-call-open]');
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.focus();
+}
+
+function callSenderPhone(form) {
+  if (form.querySelector('#sender-call-preview').hidden) return;
+  const displayed = form.querySelector('#sender-call-number').textContent;
+  const number = senderCallNumber(form.elements.namedItem('contact')?.value);
+  if (!number || number !== displayed) {
+    showSenderCallPreview(form);
+    return;
+  }
+  cancelSenderCall(form);
   location.href = 'tel:' + number;
 }
 
