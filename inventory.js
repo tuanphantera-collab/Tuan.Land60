@@ -1,6 +1,6 @@
 const propertySections = [
   ['Thông tin chung', [
-    ['propertyCode', 'Mã BĐS (tự đặt, có thể để trống)'], ['type', 'Loại bất động sản', propertyTypes],
+    ['propertyCode', 'Mã BĐS'], ['type', 'Loại bất động sản', propertyTypes],
     ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']],
   ]],
   ['Địa chỉ', [
@@ -42,6 +42,9 @@ function senderRoleChoice(value) {
 
 function propertyField(property, [key, label, kind]) {
   const value = property[key] ?? '';
+  if (key === 'propertyCode') {
+    return `<label>${label}<input name="propertyCode" value="${esc(value)}" readonly placeholder="Tự tạo từ xã/phường, số tờ và số thửa"></label>`;
+  }
   if (key === 'width') return field(key, label, value, kind).replace('<label>', '<label style="grid-column:1">');
   if (key === 'senderRole') {
     const selected = senderRoleChoice(value);
@@ -94,12 +97,17 @@ function editProp(id, imported=null, review='') {
     if (busy || !user || !media.canSave()) return false;
     const stored = db.properties.find(item => item.id === editorId);
     if (property && !stored) {alert('Không tìm thấy BĐS để lưu.'); return false;}
-    values.propertyCode = String(values.propertyCode ?? '').trim();
-    if (values.propertyCode && db.properties.some(p => p.id !== property?.id && String(p.propertyCode ?? '').trim().toLowerCase() === values.propertyCode.toLowerCase())) { alert('Mã BĐS đã tồn tại.'); return false; }
     values.priceVnd=String(values.priceVnd??'').replace(/\./g,'');
     const priceVnd = validVnd(values.priceVnd);
     if (String(values.priceVnd??'').trim() && priceVnd===null) {alert('Giá bán phải là số nguyên VNĐ.');return false;}
     if (!normalizeLocation(values)) return false;
+    values.propertyCode = generatedPropertyCode(values.ward, values.mapSheet, values.parcel)
+      || String(stored?.propertyCode ?? imported?.propertyCode ?? '').trim();
+    const code = propertyCodeKey(values.propertyCode);
+    if (code && db.properties.some(p => p.id !== editorId && inventoryPropertyCodeKeys(p).includes(code))) {
+      alert('Mã BĐS ' + values.propertyCode + ' đã tồn tại. Kiểm tra xã/phường, số tờ và số thửa.');
+      return false;
+    }
     values.name = [values.type || 'BĐS', values.ward, values.propertyCode].filter(Boolean).join(' · ');
     values.area = Number(values.type==='Chung cư'?values.floorArea:values.landArea)>0 ? (values.type==='Chung cư'?values.floorArea:values.landArea) : (values.landArea || values.floorArea || property?.area || '');
 
@@ -129,7 +137,20 @@ function editProp(id, imported=null, review='') {
     const reviewPanel = $('dlg').querySelector('[data-land-image-review]');
     $('dlg').addEventListener('close', () => reviewPanel?.remove(), {once:true});
   }
-  setupSenderDirectory($('dlg').querySelector('form'), editorId);
+  const form = $('dlg').querySelector('form');
+  const {province, ward, mapSheet, parcel, propertyCode} = form.elements;
+  const updatePropertyCode = () => {
+    const currentWard = !province.value.trim() || isDongNai(province.value)
+      ? dongNaiUnit(ward.value) : ward.value;
+    propertyCode.value = generatedPropertyCode(currentWard, mapSheet.value, parcel.value)
+      || String(values.propertyCode ?? '').trim();
+  };
+  for (const input of [province, ward, mapSheet, parcel]) {
+    input.addEventListener('input', updatePropertyCode);
+    input.addEventListener('change', updatePropertyCode);
+  }
+  updatePropertyCode();
+  setupSenderDirectory(form, editorId);
   media = setupInlinePropertyMedia(editorId);
   previewPropertyAlbum(property, media.canLeave);
 }
