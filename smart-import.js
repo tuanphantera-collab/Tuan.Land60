@@ -269,13 +269,23 @@ function landImageDraft(response,photos){
  return {fields,review:heading+issues+'<details><summary>Xem ảnh để đối chiếu</summary>'+previews+'</details></section>'};
 }
 
+function readGemmaFixturePhoto(file) {
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve(reader.result);
+  reader.onerror=()=>reject(Error('Chưa đọc được ảnh mẫu.'));
+  reader.readAsDataURL(file);
+ });
+}
+
 function openLandImageImport(){
  if(!user||busy)return;
  const account=user.id,dlg=$('dlg');
+ const gemmaFixture=location.hash==='#thu-gemma';
  const controller=new AbortController();
- modal('AI đọc ảnh giấy đất',
+ modal(gemmaFixture?'Thử Gemma 4 với ảnh mẫu':'AI đọc ảnh giấy đất',
   '<label>Chọn ảnh<input id="land-photos" type="file" accept="image/*" multiple></label>'
-  +'<p class="muted">Chọn tối đa '+landPhotoLimit+' ảnh giấy chứng nhận, sơ đồ hoặc các trang liên quan của cùng một thửa đất. Cắt hoặc che tên, CCCD, mã QR và chi tiết riêng không cần đọc. Ảnh được gửi tới OpenAI để điền bản nháp.</p>'
+  +'<p class="muted">Chọn tối đa '+landPhotoLimit+' ảnh giấy chứng nhận, sơ đồ hoặc các trang liên quan của cùng một thửa đất. Cắt hoặc che tên, CCCD, mã QR và chi tiết riêng không cần đọc. Ảnh được gửi tới '+(gemmaFixture?'Cloudflare Workers AI':'OpenAI')+' để điền bản nháp.</p>'
   +'<p id="land-image-status" role="status"></p>',
   ()=>{
    const input=$('land-photos');
@@ -290,9 +300,10 @@ function openLandImageImport(){
      const {data,error}=await client.auth.getSession();
      if(error||!data.session||data.session.user.id!==account)throw Error('Đăng nhập lại để dùng AI.');
      const photos=[];
-     for(const file of files)photos.push({name:file.name,src:await prepareLandPhoto(file)});
+     for(const file of files)photos.push({name:file.name,src:await (gemmaFixture?readGemmaFixturePhoto(file):prepareLandPhoto(file))});
      if(controller.signal.aborted||user?.id!==account)return;
-     const res=await fetch('/api/extract-land-images',{
+     const endpoint=gemmaFixture?'/api/extract-land-images?provider=gemma-fixture':'/api/extract-land-images';
+     const res=await fetch(endpoint,{
       method:'POST',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token},
       body:JSON.stringify({images:photos.map(photo=>photo.src)}),signal:controller.signal,
