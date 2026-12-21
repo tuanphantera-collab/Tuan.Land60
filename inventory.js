@@ -35,10 +35,17 @@ const propertySections = [
 ];
 
 function senderRoleChoice(value) {
-  const key = lookupKey(value).replace(/\s*\/\s*/g, ' / ');
-  if (['chu', 'chinh chu', 'chu nha', 'chu dat', 'chu nha / chu dat'].includes(key)) return 'Chủ';
+  const key = lookupKey(value).replace(/\s+/g, ' ').replace(/\s*\/\s*/g, '/');
+  if (['chu', 'chinh chu', 'chu nha', 'chu dat', 'chu nha/chu dat', 'chu dat/chu nha', 'chu nha/dat', 'chu dat/nha'].includes(key)) return 'Chủ';
   if (key === 'moi gioi') return 'Môi giới';
   return '';
+}
+
+function normalizeInventorySenderRoles(inventory) {
+  for (const property of inventory.properties) {
+    const role = senderRoleChoice(property.senderRole);
+    if (role) property.senderRole = role;
+  }
 }
 
 function propertyField(property, [key, label, kind]) {
@@ -359,7 +366,7 @@ function senderDirectoryEntries(properties, owners, customers, editorId) {
     const key = JSON.stringify([exactName, [...channels.keys()].sort()]);
     if (!unique.has(key)) unique.set(key, {name, nameKey, exactName, contact: [...channels.values()].join(' / '), source});
   }
-  for (const [source, people] of [['Chủ BĐS', owners], ['Khách hàng', customers]]) {
+  for (const [source, people] of [['Đầu nguồn', owners], ['Khách hàng', customers]]) {
     for (const person of people) {
       add(person.name, source, [person.phone, person.contact, person.email, person.contactEmail,
         person.contactZalo, person.contactFacebook, person.facebook]);
@@ -662,7 +669,7 @@ function inventorySummary(p) {
   return [String(p.listingContent || p.summary || details || '').trim(), p.roadConnection].filter(Boolean).join(' · ');
 }
 function inventoryContact(p) {
-  return [p.owner, p.senderRole, p.contact ?? [p.phone,p.contactZalo,p.contactFacebook].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
+  return [p.owner, senderRoleChoice(p.senderRole) || p.senderRole, p.contact ?? [p.phone,p.contactZalo,p.contactFacebook].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
 }
 function inventoryCommission(p) {
   return [String(p.commission ?? '').trim() && p.commission+'%', String(p.commissionAmount ?? '').trim() && formatVnd(validVnd(p.commissionAmount))].filter(Boolean).join(' / ');
