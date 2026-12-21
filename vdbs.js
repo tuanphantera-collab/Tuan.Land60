@@ -26,7 +26,10 @@ function listingFacts(value) {
     }
   }
   const area = [...text.matchAll(/(?:^|\n)[^\p{L}\d]*(?:dien tich(?: dat)?|dt)[ \t]*:?[ \t]*(\d+(?:[.,]\d+)?)\s*m(?:2|²)(?!\w)/gu)].map(m => listingDecimal(m[1]));
-  const layout = [...text.matchAll(/\b(?:(\d{1,2})\s*)?(?:tang\s+)?tret[ \t]*[,;+]?[ \t]*(\d{1,2})\s*(?:lau|l)(?!\w)/g)];
+  const layout = [
+    ...text.matchAll(/\b(?:(\d{1,2})\s*)?(?:tang\s+)?tret[ \t]*[,;+]?[ \t]*(\d{1,2})\s*(?:lau|l)(?!\w)/g),
+    ...text.matchAll(/\b(\d{1,2})t\s*(\d{1,2})l\b/g),
+  ];
   const floors = layout.length ? layout.map(m => Number(m[1] || 1) + Number(m[2]))
     : [...text.matchAll(/\b(\d{1,2})\s*tang\b(?!\s+(?:ham|thu\s+\d))/g)].map(m => Number(m[1]));
   const width = [...text.matchAll(/\bngang[ \t]*:?[ \t]*(\d+(?:[.,]\d+)?)\s*m\b/g)].map(m => listingDecimal(m[1]));
@@ -51,7 +54,7 @@ function vdbsRow(property, photo, photoFailed = false) {
   const titleFacts = listingFacts(title), bodyFacts = listingFacts(content);
   const totalFloors = [...new Set([...titleFacts.floors, ...bodyFacts.floors])];
   const upperFloors = [...new Set([...titleFacts.upper, ...bodyFacts.upper])];
-  const exportFloors = floors !== '' && totalFloors.length === 1 && upperFloors.includes(floors) ? totalFloors[0] : floors;
+  const exportFloors = totalFloors.length === 1 && (floors === '' || upperFloors.includes(floors)) ? totalFloors[0] : floors;
   function compare(key, value, column, related = []) {
     const sources = [titleFacts, bodyFacts];
     const all = [...new Set(sources.flatMap(source => source[key]))];
@@ -166,6 +169,8 @@ function exportVdbs() {
             const file = new Uint8Array(await new Blob(workbook).arrayBuffer());
             const zip = zipFiles(new Map([[filename, file], ...pictures]));
             if (active()) downloadFile(zip, 'application/zip', filename.replace(/\.xlsx$/, '.zip'));
+          } catch (error) {
+            if (active()) status.textContent = 'Chưa tạo được ZIP: ' + error.message;
           } finally {
             archive.disabled = false;
           }
