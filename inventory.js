@@ -9,7 +9,7 @@ const propertySections = [
   ['Thửa đất và diện tích', [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
     ['landArea', 'Diện tích đất (m²)', 'number'],
-    ['width', 'Ngang (m)', 'number'],
+    ['width', 'Ngang (m)', 'number'], ['length', 'Dài (m)', 'number'],
   ]],
   ['Pháp lý', [
     ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ]],
@@ -29,8 +29,10 @@ const propertySections = [
   ]],
   ['Giá bán', [
     ['priceVnd', 'Giá bán (VNĐ)', 'number'], ]],
-  ['Bài viết mô tả', [
-    ['listingContent', 'Bài viết mô tả', 'textarea'], ]],
+  ['Thông tin đăng tin', [
+    ['listingTitle', 'Tiêu đề đăng tin'], ['listingPhone', 'SĐT đăng tin'],
+    ['listingContent', 'Bài viết mô tả', 'textarea'],
+  ]],
 ];
 
 function senderRoleChoice(value) {
@@ -45,6 +47,8 @@ function propertyField(property, [key, label, kind]) {
   if (key === 'propertyCode') {
     return `<label>${label}<input name="propertyCode" value="${esc(value)}" readonly placeholder="Tự tạo từ xã/phường, số tờ và số thửa"></label>`;
   }
+  if (key === 'listingPhone') return field(key, label, value, 'tel');
+  if (key === 'floors') return field(key, label, value, kind).replace('</label>', '<small class="muted">Tính cả tầng trệt. 1 trệt 2 lầu = 3 tầng.</small></label>');
   if (key === 'width') return field(key, label, value, kind).replace('<label>', '<label style="grid-column:1">');
   if (key === 'senderRole') {
     const selected = senderRoleChoice(value);
@@ -73,6 +77,7 @@ function editProp(id, imported=null, review='') {
     : {status: 'Đang bán', ...(imported||{})};
   values.contact = (imported?.contact || property?.contact) ??
     [imported?.phone || property?.phone, property?.contactZalo, property?.contactFacebook].filter(Boolean).join(' / ');
+  values.listingPhone = values.listingPhone ?? defaultListingPhone;
   values.listingContent = imported?.listingContent ?? property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
@@ -84,6 +89,11 @@ function editProp(id, imported=null, review='') {
   modal('Thông tin bất động sản', review + groups + `
     <fieldset>
       <legend>Thư mục ảnh / video thực tế BĐS</legend>
+      <input type="hidden" name="listingPhoto" id="listing-photo" value="${esc(values.listingPhoto ?? '')}">
+      <fieldset>
+        <legend>Chọn ảnh đăng VDBSP</legend>
+        <div id="listing-photo-choices" class="album-grid"></div>
+      </fieldset>
       <div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div>
       <label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label>
       <p class="muted">Tối đa 50 MB/tệp.</p>
@@ -97,6 +107,14 @@ function editProp(id, imported=null, review='') {
     if (busy || !user || !media.canSave()) return false;
     const stored = db.properties.find(item => item.id === editorId);
     if (property && !stored) {alert('Không tìm thấy BĐS để lưu.'); return false;}
+    delete values['listing-photo-choice'];
+    values.listingTitle = values.listingTitle.trim();
+    values.listingPhone = values.listingPhone.trim().replace(/[ .()-]/g, '');
+    if (values.listingPhone && !/^\+?\d{9,15}$/.test(values.listingPhone)) {
+      alert('SĐT đăng tin phải là số điện thoại hợp lệ.');
+      return false;
+    }
+    if (!values.listingPhoto && !Object.hasOwn(stored ?? imported ?? {}, 'listingPhoto') && !media.photoChanged()) delete values.listingPhoto;
     values.priceVnd=String(values.priceVnd??'').replace(/\./g,'');
     const priceVnd = validVnd(values.priceVnd);
     if (String(values.priceVnd??'').trim() && priceVnd===null) {alert('Giá bán phải là số nguyên VNĐ.');return false;}
@@ -121,7 +139,6 @@ function editProp(id, imported=null, review='') {
     media.setSaving(true);
     if (stored) Object.assign(stored, values);
     else db.properties.push({
-      ...(imported?.length != null ? {length: imported.length} : {}),
       ...(imported?.phone ? {phone: imported.phone} : {}),
       ...values,
       id: editorId,
@@ -153,6 +170,7 @@ function editProp(id, imported=null, review='') {
   setupSenderDirectory(form, editorId);
   media = setupInlinePropertyMedia(editorId);
   previewPropertyAlbum(property, media.canLeave);
+  renderListingPhotoChoices(editorId);
 }
 
 
@@ -301,6 +319,7 @@ function setupInlinePropertyMedia(id) {
     }
     uploading = false;
     showResult();
+    if (uploaded.length) renderListingPhotoChoices(id);
   }
 
   picked.onchange = () => {
@@ -325,6 +344,7 @@ function setupInlinePropertyMedia(id) {
   }, {once: true});
 
   return {
+    photoChanged: () => $('listing-photo')?.dataset.changed === 'true',
     canSave: () => !uploading && !saving && failures.length === 0,
     canLeave: () => !uploading && !saving,
     setSaving(value) {saving = value; updateControls();},
@@ -834,6 +854,58 @@ async function sharePropertyAt(index,quickPost=false){
 
  dlg.showModal();
  try{if(!/^[a-zA-Z0-9_-]+$/.test(p.id))throw Error('Mã nội bộ không hợp lệ');let offset=0;while(active()){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!active())return;for(const f of data||[]){if(!f.id||!(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)))continue;const label=document.createElement('label'),check=document.createElement('input'),img=document.createElement('img');check.type='checkbox';check.checked=false;img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:90px;object-fit:cover;border-radius:8px';label.append(img,check,document.createTextNode((p.coverImage?f.name===p.coverImage:entries.length===0)?'Ảnh đại diện':'Chọn ảnh'));photo.append(label);entries.push({name:f.name,mime:f.metadata?.mimetype,check});check.onchange=prepare;const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(active()&&signed.data?.signedUrl)img.src=signed.data.signedUrl}if(!data||data.length<100)break;offset+=100}if(active())await prepare()}catch(e){if(active()){status.textContent='Không tải được album: '+e.message;send.disabled=!navigator.share}}
+}
+
+const listingPhotoName = /^[^/\\\u0000-\u001f]+\.(?:jpe?g|png|webp|gif)$/i;
+
+async function renderListingPhotoChoices(id) {
+  const box = $('listing-photo-choices'), selection = $('listing-photo');
+  const account = user.id;
+  const storage = client.storage.from(mediaBucket);
+  const folder = account + '/' + id + '/marketing';
+  const request = String(Number(box.dataset.request || 0) + 1);
+  box.dataset.request = request;
+  box.textContent = 'Đang tải ảnh quảng cáo…';
+  const active = () => box.isConnected && user?.id === account && box.dataset.request === request;
+  try {
+    const files = await listAlbumFiles(storage, folder);
+    if (!active()) return;
+    box.replaceChildren();
+    function choice(filename, text) {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'listing-photo-choice';
+      input.checked = filename === selection.value;
+      input.onchange = () => {
+        selection.value = filename;
+        selection.dataset.changed = 'true';
+      };
+      label.className = 'album-card';
+      label.append(input, document.createTextNode(text));
+      box.append(label);
+      return label;
+    }
+    const photos = files.filter(file => listingPhotoName.test(file.name));
+    const empty = choice('', 'Chưa chọn ảnh');
+    empty.style.gridColumn = '1/-1';
+    if (selection.value && !photos.some(file => file.name === selection.value)) {
+      empty.append(document.createTextNode(' · Ảnh đã chọn trước đây không còn trong album.'));
+    }
+    for (const file of photos) {
+      const label = choice(file.name, file.name.replace(/^[a-f0-9-]+__/i, ''));
+      const image = document.createElement('img');
+      image.className = 'album-image';
+      image.alt = 'Ảnh quảng cáo';
+      image.loading = 'lazy';
+      label.append(image);
+      storage.createSignedUrl(folder + '/' + file.name, 600).then(({data}) => {
+        if (image.isConnected && data?.signedUrl) image.src = data.signedUrl;
+      }).catch(() => {});
+    }
+  } catch (error) {
+    if (active()) box.textContent = 'Chưa đọc được ảnh quảng cáo: ' + error.message;
+  }
 }
 
 async function previewPropertyAlbum(p, canLeave = () => true){
