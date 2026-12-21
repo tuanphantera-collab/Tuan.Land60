@@ -66,6 +66,7 @@ function inventoryExcelRecord(property) {
     ward: location.ward,
     type: propertyType(property.type) || property.type,
     legal: legalType(property.legal) || property.legal,
+    senderRole: senderRoleChoice(property.senderRole) || property.senderRole,
     priceVnd: propertyPriceVnd(property),
     contact: property.contact ?? [property.phone, property.contactZalo, property.contactFacebook].filter(Boolean).join(' / '),
     listingContent: property.listingContent ?? property.summary,
