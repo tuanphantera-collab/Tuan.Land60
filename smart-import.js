@@ -58,15 +58,47 @@ function inventoryExcelColumns() {
   return keys.map(key => fields.get(key));
 }
 
-function downloadInventoryExcelTemplate() {
+function inventoryExcelRecord(property) {
+  const location = savedLocation(property);
+  return {
+    ...property,
+    province: location.province,
+    ward: location.ward,
+    type: propertyType(property.type) || property.type,
+    legal: legalType(property.legal) || property.legal,
+    priceVnd: propertyPriceVnd(property),
+    contact: property.contact ?? [property.phone, property.contactZalo, property.contactFacebook].filter(Boolean).join(' / '),
+    listingContent: property.listingContent ?? property.summary,
+  };
+}
+
+function inventoryExcelWorkbook(properties = []) {
   const fields = inventoryExcelColumns();
   const headers = fields.map(([, label]) => label);
   const columns = fields.map(([key, label]) => ({
     width: key === 'listingContent' ? 44 : Math.max(12, label.length + 4),
     text: ['propertyCode', 'mapSheet', 'parcel', 'contact'].includes(key),
   }));
-  const data = buildXlsxWorkbook([headers], {sheetName: 'Nhập kho', columnCount: headers.length, columns});
-  downloadFile(data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Mau-nhap-kho-BDS.xlsx');
+  const rows = properties.map(property => {
+    const record = inventoryExcelRecord(property);
+    return fields.map(([key], index) => {
+      const value = record[key];
+      return columns[index].text && value != null ? String(value) : value;
+    });
+  });
+  return buildXlsxWorkbook([headers, ...rows], {sheetName: 'Nhập kho', columnCount: headers.length, columns});
+}
+
+function downloadInventoryExcelTemplate() {
+  downloadFile(inventoryExcelWorkbook(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Mau-nhap-kho-BDS.xlsx');
+}
+
+function downloadInventoryExcel() {
+  if (!user || busy) return;
+  const count = db.properties.length;
+  if (!count) return alert('Kho chưa có BĐS để xuất.');
+  downloadFile(inventoryExcelWorkbook(db.properties), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Kho-hang-BDS-' + today() + '.xlsx');
 }
 
 function parseInventoryExcel(rows, existing) {
