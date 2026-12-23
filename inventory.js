@@ -73,6 +73,53 @@ function inventoryCodeCell(value, duplicates) {
     : '<b>' + code + '</b>';
 }
 
+const inventoryUpdateFields = [
+  ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
+  ['landArea', 'Diện tích đất'], ['width', 'Ngang'], ['legal', 'Pháp lý'],
+  ['floorArea', 'Diện tích sàn'], ['floors', 'Số tầng'], ['bedrooms', 'Phòng ngủ'],
+  ['bathrooms', 'Phòng vệ sinh'], ['street', 'Tên đường'], ['owner', 'Người gửi'],
+  ['priceVnd', 'Giá bán'], ['listingContent', 'Bài viết mô tả'],
+];
+
+function inventoryMissingFields(property, type = propertyType(property.type)) {
+  const values = {
+    ...property,
+    priceVnd: propertyPriceVnd(property),
+    listingContent: property.listingContent ?? property.summary,
+  };
+  const missing = inventoryUpdateFields.filter(([key]) => !String(values[key] ?? '').trim())
+    .map(([, label]) => label);
+  if (!type) missing.unshift('Loại bất động sản');
+  return missing;
+}
+
+let inventoryUpdatesOpen = false;
+
+function inventoryOverview(properties) {
+  const counts = new Map([['Nhà', 0], ['Đất', 0], ['Kho xưởng', 0], ['Chung cư', 0], ['Chưa phân loại', 0]]);
+  const updates = [];
+  for (const property of properties) {
+    const type = propertyType(property.type);
+    const group = type || 'Chưa phân loại';
+    counts.set(group, counts.get(group) + 1);
+    const missing = inventoryMissingFields(property, type);
+    if (missing.length) updates.push({property, missing});
+  }
+  const cards = [['Tổng số BĐS', properties.length], ...counts].map(([label, value]) =>
+    '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>').join('');
+  const items = updates.map(({property, missing}) => `
+    <li>
+      <div><strong>${esc(property.propertyCode || property.name || 'BĐS chưa đặt mã')}</strong>
+      <p>${missing.join(', ')}</p></div>
+      <button type="button" data-property-id="${esc(property.id)}" onclick="editProp(this.dataset.propertyId)">Bổ sung</button>
+    </li>`).join('');
+  return `<dl class="inventory-overview" aria-label="Thống kê BĐS">${cards}</dl>
+    <details class="inventory-updates" ${inventoryUpdatesOpen ? 'open' : ''} ontoggle="inventoryUpdatesOpen=this.open">
+      <summary>Nhắc cập nhật thông tin <span class="inventory-update-count">${updates.length} BĐS</span></summary>
+      ${items ? '<ul>' + items + '</ul>' : '<p class="muted">' + (properties.length ? 'Đã điền đủ các mục cần theo dõi.' : 'Chưa có BĐS trong kho.') + '</p>'}
+    </details>`;
+}
+
 function propertyField(property, [key, label, kind]) {
   const value = property[key] ?? '';
   if (key === 'propertyCode') {
