@@ -1,10 +1,11 @@
+const propertyStatusField = ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']];
+
 const propertySections = [
   ['Thông tin chung', [
     ['propertyCode', 'Mã BĐS'], ['type', 'Loại bất động sản', propertyTypes],
-    ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']],
   ]],
   ['Địa chỉ', [
-    ['street', 'Tên đường'],
+    ['neighborhood', 'KDC'], ['street', 'Tên đường'],
   ]],
   ['Thửa đất và diện tích', [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
@@ -50,7 +51,7 @@ function normalizeInventorySenderRoles(inventory) {
 
 function hasDuplicatePropertyCode(value, properties, editorId) {
   const code = propertyCodeKey(value);
-  return !!code && properties.some(property => property.id !== editorId && inventoryPropertyCodeKeys(property).includes(code));
+  return !!code && properties.some(property => property.id !== editorId && propertyCodeKey(property.propertyCode) === code);
 }
 
 function duplicatePropertyCodeKeys(properties) {
@@ -75,7 +76,10 @@ function inventoryCodeCell(value, duplicates) {
 function propertyField(property, [key, label, kind]) {
   const value = property[key] ?? '';
   if (key === 'propertyCode') {
-    return `<label>${label}<input name="propertyCode" value="${esc(value)}" readonly aria-describedby="property-code-warning" placeholder="Tự tạo từ xã/phường, số tờ và số thửa"><small id="property-code-warning" class="property-code-warning" role="status"></small></label>`;
+    return `<div><label>${label}<input name="propertyCode" value="${esc(value)}" aria-describedby="property-code-warning" placeholder="Nhập mã BĐS của bạn" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><small id="property-code-warning" class="property-code-warning" role="status"></small></div>`;
+  }
+  if (key === 'neighborhood') {
+    return `<div class="property-neighborhood"><label>${label}<input name="neighborhood" value="${esc(value)}" placeholder="Gõ hoặc chọn tên khu dân cư" autocomplete="off"></label><div class="property-neighborhood-suggestions" aria-label="KDC đã lưu" hidden></div></div>`;
   }
   if (key === 'floors') return field(key, label, value, kind).replace('</label>', '<small class="muted">Tính cả tầng trệt. 1 trệt 2 lầu = 3 tầng.</small></label>');
   if (key === 'width') return field(key, label, value, kind).replace('<label>', '<label style="grid-column:1">');
@@ -114,7 +118,7 @@ function editProp(id, imported=null, review='') {
   }).join('');
   const editorId = property?.id || uid();
   let media;
-  modal('Thông tin bất động sản', review + groups + `
+  modal('Thông tin bất động sản', `<div class="property-editor-body">` + review + groups + `
     <fieldset>
       <legend>Ảnh/Video</legend>
       <div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div>
@@ -126,7 +130,9 @@ function editProp(id, imported=null, review='') {
         <button type="button" id="inline-media-retry" hidden>Thử tải lại</button>
         <button type="button" id="inline-media-skip" hidden>Bỏ tệp tải lỗi</button>
       </div>
-    </fieldset>`, values => {
+    </fieldset>
+    <fieldset><legend>Trạng thái</legend>${propertyField(values, propertyStatusField)}</fieldset>
+    </div>`, values => {
     if (busy || !user || !media.canSave()) return false;
     const stored = db.properties.find(item => item.id === editorId);
     if (property && !stored) {alert('Không tìm thấy BĐS để lưu.'); return false;}
@@ -134,9 +140,12 @@ function editProp(id, imported=null, review='') {
     const priceVnd = validVnd(values.priceVnd);
     if (String(values.priceVnd??'').trim() && priceVnd===null) {alert('Giá bán phải là số nguyên VNĐ.');return false;}
     if (!normalizeLocation(values)) return false;
-    values.propertyCode = generatedPropertyCode(values.ward, values.mapSheet, values.parcel)
-      || String(stored?.propertyCode ?? imported?.propertyCode ?? '').trim();
-    if (showDuplicateWarning(values.propertyCode)) return false;
+    values.propertyCode = values.propertyCode.trim();
+    values.neighborhood = values.neighborhood.trim();
+    if (showDuplicateWarning(values.propertyCode)) {
+      propertyCode.focus();
+      return false;
+    }
     values.name = [values.type || 'BĐS', values.ward, values.propertyCode].filter(Boolean).join(' · ');
     values.area = Number(values.type==='Chung cư'?values.floorArea:values.landArea)>0 ? (values.type==='Chung cư'?values.floorArea:values.landArea) : (values.landArea || values.floorArea || property?.area || '');
 
@@ -167,32 +176,77 @@ function editProp(id, imported=null, review='') {
     $('dlg').addEventListener('close', () => reviewPanel?.remove(), {once:true});
   }
   const form = $('dlg').querySelector('form');
-  const {province, ward, mapSheet, parcel, propertyCode} = form.elements;
-  const codeWarning = form.querySelector('#property-code-warning');
-  const showDuplicateWarning = code => {
-    const duplicate = hasDuplicatePropertyCode(code, db.properties, editorId);
-    propertyCode.setAttribute('aria-invalid', String(duplicate));
-    const message = duplicate ? 'Mã BĐS ' + code + ' đã tồn tại. Kiểm tra xã/phường, số tờ và số thửa.' : '';
-    if (codeWarning.textContent !== message) codeWarning.textContent = message;
-    return duplicate;
-  };
-  const updatePropertyCode = () => {
-    const currentWard = !province.value.trim() || isDongNai(province.value)
-      ? dongNaiUnit(ward.value) : ward.value;
-    propertyCode.value = generatedPropertyCode(currentWard, mapSheet.value, parcel.value)
-      || String(values.propertyCode ?? '').trim();
-    showDuplicateWarning(propertyCode.value);
-  };
-  for (const input of [province, ward, mapSheet, parcel]) {
-    input.addEventListener('input', updatePropertyCode);
-    input.addEventListener('change', updatePropertyCode);
+  const propertyCode = form.elements.namedItem('propertyCode');
+  const showDuplicateWarning = setupPropertyCodeWarning(form, editorId);
+  setupNeighborhoodSuggestions(form);
+  const dialog = $('dlg');
+  const viewport = window.visualViewport;
+  if (viewport) {
+    const fitEditor = () => {
+      dialog.style.setProperty('--editor-viewport-height', viewport.height + 'px');
+      dialog.style.setProperty('--editor-viewport-top', viewport.offsetTop + 'px');
+    };
+    fitEditor();
+    viewport.addEventListener('resize', fitEditor);
+    viewport.addEventListener('scroll', fitEditor);
+    dialog.addEventListener('close', () => {
+      viewport.removeEventListener('resize', fitEditor);
+      viewport.removeEventListener('scroll', fitEditor);
+      dialog.style.removeProperty('--editor-viewport-height');
+      dialog.style.removeProperty('--editor-viewport-top');
+    }, {once:true});
   }
-  updatePropertyCode();
   setupSenderDirectory(form, editorId);
   media = setupInlinePropertyMedia(editorId);
   previewPropertyAlbum(property, media.canLeave);
 }
 
+
+function setupPropertyCodeWarning(form, editorId) {
+  const propertyCode = form.elements.namedItem('propertyCode');
+  const codeWarning = form.querySelector('#property-code-warning');
+  const showDuplicateWarning = code => {
+    const duplicate = hasDuplicatePropertyCode(code, db.properties, editorId);
+    propertyCode.setAttribute('aria-invalid', String(duplicate));
+    const message = duplicate ? 'Mã BĐS ' + code + ' đã tồn tại. Nhập mã khác.' : '';
+    if (codeWarning.textContent !== message) codeWarning.textContent = message;
+    return duplicate;
+  };
+  const checkCode = () => showDuplicateWarning(propertyCode.value.trim());
+  propertyCode.addEventListener('input', checkCode);
+  propertyCode.addEventListener('change', checkCode);
+  checkCode();
+  return showDuplicateWarning;
+}
+
+function setupNeighborhoodSuggestions(form) {
+  const input = form.elements.namedItem('neighborhood');
+  const list = form.querySelector('.property-neighborhood-suggestions');
+  const names = new Map();
+  for (const property of db.properties) {
+    const name = String(property.neighborhood ?? '').trim();
+    if (name && !names.has(lookupKey(name))) names.set(lookupKey(name), name);
+  }
+  function showSuggestions() {
+    const query = lookupKey(input.value);
+    list.replaceChildren();
+    for (const [key, name] of [...names].filter(([key]) => key !== query && key.includes(query)).slice(0, 6)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = name;
+      button.onclick = () => {
+        input.value = name;
+        input.focus();
+        list.replaceChildren();
+        list.hidden = true;
+      };
+      list.append(button);
+    }
+    list.hidden = !list.childElementCount;
+  }
+  input.addEventListener('focus', showSuggestions);
+  input.addEventListener('input', showSuggestions);
+}
 
 const supportedPropertyMedia = /^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i;
 const propertyMediaLimit = 50 * 1024 * 1024;
@@ -662,7 +716,7 @@ function applyZaloOwnerContact(form) {
 }
 
 function searchProperty(property, query) {
-  const keys = ['id', 'propertyCode', 'name', 'address', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
+  const keys = ['id', 'propertyCode', 'name', 'address', 'neighborhood', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
