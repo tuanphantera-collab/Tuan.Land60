@@ -113,7 +113,7 @@ function inventoryOverview(properties) {
       <p>${missing.join(', ')}</p></div>
       <button type="button" data-property-id="${esc(property.id)}" onclick="editProp(this.dataset.propertyId)">Bổ sung</button>
     </li>`).join('');
-  return `<dl class="inventory-overview" aria-label="Thống kê BĐS">${cards}</dl>
+  return `<dl class="inventory-stats" aria-label="Thống kê BĐS">${cards}</dl>
     <details class="inventory-updates" ${inventoryUpdatesOpen ? 'open' : ''} ontoggle="inventoryUpdatesOpen=this.open">
       <summary>Nhắc cập nhật thông tin <span class="inventory-update-count">${updates.length} BĐS</span></summary>
       ${items ? '<ul>' + items + '</ul>' : '<p class="muted">' + (properties.length ? 'Đã điền đủ các mục cần theo dõi.' : 'Chưa có BĐS trong kho.') + '</p>'}
