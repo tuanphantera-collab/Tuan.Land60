@@ -50,7 +50,6 @@ const propertySections = [
   ]],
   ['Chi tiết dùng để đăng tin', [
     ['publicAmenities', 'Vị trí - Tiện ích', 'textarea'],
-    ['sellingPoints', 'Điểm đặc biệt cần lưu ý', 'textarea'],
   ]],
   ['Điểm trừ', [
     ['drawbacks', 'Điểm trừ', 'textarea'],
@@ -336,7 +335,7 @@ function buildPropertySocialDraft(property, includeContact = true) {
   const addressParts = uniquePropertyText([property.neighborhood, property.street, property.ward, property.province]);
   const location = addressParts.join(', ');
   const extraFields = [['Vị trí - Tiện ích', property.publicAmenities],
-    ['Điểm đặc biệt cần lưu ý', property.sellingPoints], ['Điểm trừ', property.drawbacks]];
+    ['Điểm trừ', property.drawbacks]];
   const uniqueExtras = new Set(uniquePropertyText(extraFields.map(([, value]) => value), [...addressParts, location]));
   const price = propertyPriceVnd(property);
   const layout = propertyLayoutChoices.filter(([name]) => property.layoutOptions?.includes(name))
@@ -969,7 +968,7 @@ function propertyDescriptionSections(property, allFields = false) {
   }
   const address = [values.neighborhood, values.street, values.ward, values.province];
   const known = new Set([...address, uniquePropertyText(address).join(', ')].map(propertyTextKey));
-  for (const key of ['publicAmenities', 'sellingPoints', 'drawbacks']) {
+  for (const key of ['publicAmenities', 'drawbacks']) {
     const normalized = propertyTextKey(values[key]);
     if (known.has(normalized)) values[key] = '';
     else known.add(normalized);
@@ -1016,7 +1015,6 @@ function compactPropertyFacts(property) {
   ];
   const more = [
     ['Vị trí - Tiện ích', fields.get('publicAmenities')],
-    ['Điểm cần lưu ý', fields.get('sellingPoints')],
   ];
   const contact = [
     ['Người gửi', uniquePropertyText([fields.get('owner'),fields.get('senderRole')]).join(' · ')],
@@ -1061,16 +1059,9 @@ function viewPropertyDescription(index) {
   $('desc-share').onclick = () => switchPropertyDialog(dialog, () => sharePropertyAt(db.properties.findIndex(item => item.id === property.id)));
   $('desc-open-album').onclick = () => switchPropertyDialog(dialog, () => openPropertyMedia(db.properties.findIndex(item => item.id === property.id)));
   $('desc-info').onclick = () => switchPropertyDialog(dialog, () => editProp(property.id));
-  $('desc-delete').onclick = async () => {
-    const current = db.properties.findIndex(item => item.id === property.id);
-    if (current < 0) return;
-    const button = $('desc-delete');
-    button.disabled = true;
-    try {
-      if (await deletePropertyAt(current) && dialog.open) dialog.close();
-    } finally {
-      button.disabled = false;
-    }
+  $('desc-delete').onclick = () => {
+    if (busy || !user) return;
+    switchPropertyDialog(dialog, () => confirmPropertyDeletion(property.id));
   };
   const album = $('description-album');
   album.ontoggle = () => {
@@ -1086,12 +1077,48 @@ function viewPropertyDescription(index) {
   loadOneThumb($('description-cover'),user.id);
 }
 
+function propertyDeletionBlocked(propertyId) {
+  const linked = db.posts.filter(post => post.pid === propertyId).length;
+  if (!linked) return false;
+  alert('BĐS có '+linked+' tin đăng liên kết. Chuyển sang Ngừng bán để giữ lịch sử đăng tin.');
+  return true;
+}
+
+function confirmPropertyDeletion(propertyId) {
+  if (!user || busy) return;
+  const property = db.properties.find(item => item.id === propertyId);
+  if (!property) return;
+  const dialog = $('dlg');
+  const label = propertyCodeText(property.propertyCode) || property.name || 'BĐS chưa đặt mã';
+  const linked = db.posts.filter(post => post.pid === propertyId).length;
+  dialog.innerHTML = '<h2>Xác nhận xóa BĐS</h2><p>Bạn có chắc chắn muốn xóa <strong>'+esc(label)+
+    '</strong> khỏi kho?</p>'+
+    (linked ? '<p>BĐS có '+linked+' tin đăng liên kết. Chuyển sang Ngừng bán để giữ lịch sử đăng tin.</p>' :
+      '<p>Hồ sơ sẽ bị xóa. Ảnh/video lưu riêng vẫn còn.</p>')+
+    '<div class="toolbar"><button type="button" id="cancel-property-delete" autofocus>Hủy</button>'+
+    '<button type="button" id="confirm-property-delete" class="delete-property"'+(linked?' disabled':'')+'>Xác nhận xóa</button></div>';
+  const cancel = $('cancel-property-delete'), confirmDelete = $('confirm-property-delete');
+  cancel.onclick = () => switchPropertyDialog(dialog, () => viewPropertyDescription(db.properties.findIndex(item => item.id === propertyId)));
+  confirmDelete.onclick = async () => {
+    if (busy || !user || propertyDeletionBlocked(propertyId)) return;
+    if (!db.properties.some(item => item.id === propertyId)) return;
+    cancel.disabled = confirmDelete.disabled = true;
+    db.properties = db.properties.filter(item => item.id !== propertyId);
+    try {
+      if (await save() && confirmDelete.isConnected && dialog.open) dialog.close();
+    } finally {
+      cancel.disabled = confirmDelete.disabled = false;
+    }
+  };
+  dialog.showModal();
+}
+
 const customerPropertyKeys = new Set([
   'type', 'province', 'ward', 'neighborhood', 'street', 'landArea', 'width',
   'legal', 'landUse', 'constructionCompletion', 'structure', 'condition',
   'floorArea', 'layoutFeatures', 'bedrooms', 'bathrooms', 'furnishing', 'direction',
   'roadAccess', 'roadWidth', 'roadConnection', 'priceVnd',
-  'bankSupport', 'publicAmenities', 'sellingPoints', 'drawbacks', 'status',
+  'bankSupport', 'publicAmenities', 'drawbacks', 'status',
 ]);
 
 function customerFields(property) {
@@ -1108,7 +1135,7 @@ function buildPropertyListingPost(fields, saleStatus, includeContact = true) {
   const part = (label, text) => text ? label+': '+text : '';
   const measure = (key, unit) => value(key) ? value(key)+' '+unit : '';
   const location = uniquePropertyText(['neighborhood','street','ward','province'].map(value));
-  const extras = new Set(uniquePropertyText([value('publicAmenities'),value('sellingPoints'),value('drawbacks')], [...location,location.join(', ')]));
+  const extras = new Set(uniquePropertyText([value('publicAmenities'),value('drawbacks')], [...location,location.join(', ')]));
   const takeExtra = key => extras.delete(value(key)) ? value(key) : '';
   const category = value('type');
   const headline = category ? (saleStatus === 'Đang bán' ? 'Bán ' : '')+category.toLocaleLowerCase('vi') : '';
@@ -1129,7 +1156,6 @@ function buildPropertyListingPost(fields, saleStatus, includeContact = true) {
     part('Pháp lý', uniquePropertyText([value('legal'),value('landUse')]).join(' · ')),
     part('Hoàn công nhà', value('constructionCompletion')),
     part('Vị trí - Tiện ích', takeExtra('publicAmenities')),
-    part('Điểm mạnh đặc biệt', takeExtra('sellingPoints')),
     part('Điểm trừ', takeExtra('drawbacks')),
     part('Giá bán', value('priceVnd')),
     part('Hỗ trợ vay ngân hàng', value('bankSupport')),
