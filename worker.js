@@ -5,6 +5,7 @@ export default {async fetch(req,env){
  const geminiDraft=url.pathname==='/api/property-draft-gemini';
  if(!landImages&&!geminiDraft&&!['/api/marketing','/api/extract'].includes(url.pathname))return env.ASSETS.fetch(req);
  if(req.method!=='POST')return json({error:'Method not allowed'},405);
+ if((geminiDraft||url.pathname==='/api/marketing')&&env.AI_WRITING_ENABLED!=='true')return json({error:'Chức năng viết bài AI đang tạm ngừng.'},503);
  if(req.headers.get('Origin')!==url.origin)return json({error:'Forbidden'},403);
  const token=req.headers.get('Authorization')||'';
  if(!token.startsWith('Bearer '))return json({error:'Đăng nhập trước'},401);
