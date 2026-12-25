@@ -1,5 +1,8 @@
 const propertyStatusField = ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']];
 
+const propertyStructures = ['Nhà cấp 4', 'Nhà gác lửng', 'Biệt thự', 'Nhà vườn', 'Nhà 1 trệt 1 lầu', 'Nhà 1 trệt 2 lầu', 'Nhà 1 trệt 3 lầu'];
+const propertyYesNo = ['', 'Có', 'Không'];
+
 const propertySections = [
   ['Thông tin chung', [
     ['propertyCode', 'Mã BĐS'], ['type', 'Loại bất động sản', propertyTypes],
@@ -13,23 +16,33 @@ const propertySections = [
     ['width', 'Ngang (m)', 'number'],
   ]],
   ['Pháp lý', [
-    ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ]],
+    ['legal', 'Pháp lý', legalTypes], ['constructionCompletion', 'Hoàn công nhà', propertyYesNo], ['landUse', 'Mục đích sử dụng đất chính', ['', 'ODT – Đất ở tại đô thị', 'ONT – Đất ở tại nông thôn', 'CLN – Đất trồng cây lâu năm', 'HNK – Đất trồng cây hằng năm khác', 'LUC – Đất chuyên trồng lúa', 'LUK – Đất trồng lúa còn lại', 'NTS – Đất nuôi trồng thủy sản', 'RSX – Đất rừng sản xuất', 'RPH – Đất rừng phòng hộ', 'RDD – Đất rừng đặc dụng', 'CNT – Đất chăn nuôi tập trung', 'LMU – Đất làm muối', 'NKH – Đất nông nghiệp khác', 'SKC – Đất cơ sở sản xuất phi nông nghiệp', 'SKK – Đất khu công nghiệp', 'SKN – Đất cụm công nghiệp', 'SCT – Đất khu công nghệ thông tin tập trung', 'TMD – Đất thương mại, dịch vụ', 'SKS – Đất sử dụng cho hoạt động khoáng sản', 'PNK – Đất phi nông nghiệp khác', 'Khác – ghi theo giấy chứng nhận']], ]],
   ['Nhà ở', [
+    ['structure', 'Kết cấu'], ['condition', 'Tình trạng nhà', ['', 'Nhà mới', 'Đang hoàn thiện', 'Nhà đã qua sử dụng']],
     ['floorArea', 'Diện tích sàn (m²)', 'number'],
     ['floors', 'Số tầng', 'number'], ['bedrooms', 'Phòng ngủ', 'number'],
     ['bathrooms', 'Phòng vệ sinh', 'number'],
+    ['layoutFeatures', 'Công năng'], ['furnishing', 'Nội thất', ['', 'Đầy đủ', 'Cơ bản', 'Không']],
     ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
   ['Đường', [
     ['roadWidth', 'Đường trước BĐS (m)', 'number'],
     ['roadConnection', 'Loại đường', ['', 'Đường thông', 'Đường cụt']],
+    ['roadAccess', 'Đường trước nhà đi được', ['', 'Xe hơi', 'Ba gác', 'Xe máy']],
+    ['roadDetails', 'Chi tiết đường'],
   ]],
   ['Người gửi và liên hệ nội bộ', [
     ['senderRole', 'Vai trò người gửi', ['', 'Chủ', 'Môi giới']],
     ['owner', 'Họ tên người gửi'], ['contact', 'Liên hệ (SĐT / Zalo / Facebook)'],
   ]],
   ['Giá bán', [
-    ['priceVnd', 'Giá bán (VNĐ)', 'number'], ]],
+    ['priceVnd', 'Giá bán (VNĐ)', 'number'],
+    ['negotiable', 'Thương lượng', propertyYesNo], ['bankSupport', 'Hỗ trợ vay ngân hàng', propertyYesNo],
+  ]],
+  ['Chi tiết dùng để đăng tin', [
+    ['publicLocation', 'Vị trí công khai'], ['publicAmenities', 'Tiện ích và kết nối giao thông', 'textarea'],
+    ['sellingPoints', 'Điểm mạnh đặc biệt', 'textarea'],
+  ]],
   ['Bài viết mô tả', [
     ['listingContent', 'Bài viết mô tả', 'textarea'],
   ]],
@@ -128,6 +141,12 @@ function propertyField(property, [key, label, kind]) {
   if (key === 'neighborhood') {
     return `<div class="property-neighborhood"><label>${label}<input name="neighborhood" value="${esc(value)}" placeholder="Gõ hoặc chọn tên khu dân cư" autocomplete="off"></label><div class="property-neighborhood-suggestions" aria-label="KDC đã lưu" hidden></div></div>`;
   }
+  if (key === 'structure') {
+    return `<label>${label}<input name="structure" list="property-structures" value="${esc(value)}" autocomplete="off"></label><datalist id="property-structures">${propertyStructures.map(option => '<option value="' + esc(option) + '"></option>').join('')}</datalist>`;
+  }
+  if (key === 'layoutFeatures') {
+    return `<label>${label}<input name="layoutFeatures" value="${esc(value)}" placeholder="Ví dụ: sân xe hơi, phòng bếp, ban công"></label>`;
+  }
   if (key === 'floors') return field(key, label, value, kind).replace('</label>', '<small class="muted">Tính cả tầng trệt. 1 trệt 2 lầu = 3 tầng.</small></label>');
   if (key === 'width') return field(key, label, value, kind).replace('<label>', '<label style="grid-column:1">');
   if (key === 'senderRole') {
@@ -161,7 +180,9 @@ function editProp(id, imported=null, review='') {
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     const contact = title === 'Người gửi và liên hệ nội bộ' ? ownerContactActions() : '';
-    return `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}</fieldset>`;
+    const draftActions = title === 'Bài viết mô tả' ? '<div class="toolbar property-draft-actions"><button type="button" id="property-draft-preview">Tạo bản nháp</button><button type="button" id="property-draft-copy">Sao chép bài</button></div><p class="muted" style="grid-column:1/-1">Để trống bài mô tả để app tạo bản nháp khi lưu BĐS đang bán.</p><p id="property-draft-status" style="grid-column:1/-1" role="status"></p>' : '';
+    const section = `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}${draftActions}</fieldset>`;
+    return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí công khai, tiện ích và điểm mạnh</summary>' + section + '</details>' : section;
   }).join('');
   const editorId = property?.id || uid();
   let media;
@@ -189,6 +210,7 @@ function editProp(id, imported=null, review='') {
     if (!normalizeLocation(values)) return false;
     values.propertyCode = values.propertyCode.trim();
     values.neighborhood = values.neighborhood.trim();
+    if (values.status === 'Đang bán' && !values.listingContent.trim()) values.listingContent = buildPropertySocialDraft(values);
     if (showDuplicateWarning(values.propertyCode)) {
       propertyCode.focus();
       return false;
@@ -226,6 +248,7 @@ function editProp(id, imported=null, review='') {
   const propertyCode = form.elements.namedItem('propertyCode');
   const showDuplicateWarning = setupPropertyCodeWarning(form, editorId);
   setupNeighborhoodSuggestions(form);
+  setupPropertySocialDraft(form);
   const dialog = $('dlg');
   const viewport = window.visualViewport;
   if (viewport) {
@@ -248,6 +271,71 @@ function editProp(id, imported=null, review='') {
   previewPropertyAlbum(property, media.canLeave);
 }
 
+
+
+const publicPropertyContact = '0911.616.171 – Tuấn Phan';
+
+function buildPropertySocialDraft(property) {
+  const clean = value => String(value ?? '').trim();
+  const type = propertyType(property.type);
+  const area = value => Number(value) > 0 ? clean(value) + ' m²' : '';
+  const width = value => Number(value) > 0 ? clean(value) + ' m' : '';
+  const count = value => Number(value) > 0 ? clean(value) : '';
+  const label = (name, value) => clean(value) ? name + ': ' + clean(value) : '';
+  const location = clean(property.publicLocation) || [property.neighborhood, property.street, property.ward, property.province].map(clean).filter(Boolean).join(', ');
+  const price = propertyPriceVnd(property);
+  const lead = property.status && property.status !== 'Đang bán' ? type : type && 'Bán ' + type.toLocaleLowerCase('vi');
+  const headline = [lead || 'Bất động sản', clean(property.ward)].filter(Boolean).join(' tại ');
+  const facts = [
+    label('Vị trí', location),
+    [label('Diện tích đất', area(property.landArea)), label('Ngang', width(property.width)), label('Diện tích sàn', area(property.floorArea))].filter(Boolean).join(' · '),
+    [label('Kết cấu', property.structure) || label('Số tầng', count(property.floors)), label('Tình trạng', property.condition), label('Hướng', property.direction)].filter(Boolean).join(' · '),
+    [label('Công năng', property.layoutFeatures), label('Phòng ngủ', count(property.bedrooms)), label('WC', count(property.bathrooms))].filter(Boolean).join(' · '),
+    label('Nội thất', property.furnishing),
+    label('Đường trước BĐS', [width(property.roadWidth), clean(property.roadConnection), clean(property.roadAccess), clean(property.roadDetails)].filter(Boolean).join(' · ')),
+    label('Pháp lý', [clean(property.legal), clean(property.landUse)].filter(Boolean).join(' · ')),
+    property.constructionCompletion === 'Có' ? 'Có hoàn công nhà.' : property.constructionCompletion === 'Không' ? 'Chưa hoàn công nhà.' : '',
+    label('Tiện ích và kết nối', property.publicAmenities),
+    label('Điểm mạnh', property.sellingPoints),
+    price > 0 ? 'Giá bán: ' + formatVnd(price) + (property.negotiable === 'Có' ? ' (có thương lượng)' : property.negotiable === 'Không' ? ' (không thương lượng)' : '') : '',
+    property.bankSupport === 'Có' ? 'Có hỗ trợ vay ngân hàng.' : property.bankSupport === 'Không' ? 'Không hỗ trợ vay ngân hàng.' : '',
+  ].filter(Boolean);
+  // Chỉ tạo khi có thông tin công khai ngoài tỉnh/thành mặc định.
+  const hasDetails = facts.some(line => !line.startsWith('Vị trí:'));
+  if (!hasDetails && ![property.publicLocation, property.neighborhood, property.street, property.ward].some(clean)) return '';
+  return [headline, facts.join('\n'), 'Liên hệ: ' + publicPropertyContact].join('\n\n');
+}
+
+function setupPropertySocialDraft(form) {
+  const article = form.elements.namedItem('listingContent');
+  const status = form.querySelector('#property-draft-status');
+  form.querySelector('#property-draft-preview').onclick = () => {
+    const values = Object.fromEntries(new FormData(form));
+    values.priceVnd = String(values.priceVnd ?? '').replace(/\./g, '');
+    const draft = buildPropertySocialDraft(values);
+    if (!draft) {
+      status.textContent = 'Nhập vị trí hoặc thông tin BĐS để tạo bản nháp.';
+      return;
+    }
+    if (article.value.trim() && article.value.trim() !== draft && !confirm('Thay nội dung mô tả đang có bằng bản nháp mới?')) return;
+    article.value = draft;
+    status.textContent = 'Đã tạo bản nháp. Bạn có thể chỉnh trước khi lưu hoặc sao chép.';
+  };
+  form.querySelector('#property-draft-copy').onclick = async () => {
+    if (!article.value.trim()) {
+      status.textContent = 'Tạo hoặc nhập bài viết trước khi sao chép.';
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(article.value.trim());
+      status.textContent = 'Đã sao chép bài viết.';
+    } catch {
+      article.focus();
+      article.select();
+      status.textContent = 'Đã chọn bài viết. Bấm Sao chép trên thiết bị.';
+    }
+  };
+}
 
 function setupPropertyCodeWarning(form, editorId) {
   const propertyCode = form.elements.namedItem('propertyCode');
