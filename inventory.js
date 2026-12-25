@@ -762,6 +762,14 @@ function applyZaloOwnerContact(form) {
   showOwnerContact(form, name, phone);
 }
 
+function quickInventoryLocationMatch(property, neighborhood, street) {
+  const normalize = value => lookupKey(value).replace(/\s+/g, ' ');
+  const normalizeNeighborhood = value => normalize(value).replace(/\bkhu dan cu\b/g, 'kdc');
+  const normalizeStreet = value => normalize(value).replace(/^(?:truc )?duong\s+/, '');
+  return normalizeNeighborhood(property.neighborhood).includes(normalizeNeighborhood(neighborhood))
+    && normalizeStreet(property.street).includes(normalizeStreet(street));
+}
+
 function searchProperty(property, query) {
   const keys = ['id', 'propertyCode', 'name', 'address', 'neighborhood', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
