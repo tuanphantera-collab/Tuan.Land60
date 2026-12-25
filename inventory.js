@@ -50,7 +50,10 @@ const propertySections = [
   ]],
   ['Chi tiết dùng để đăng tin', [
     ['publicAmenities', 'Vị trí - Tiện ích', 'textarea'],
-    ['sellingPoints', 'Điểm đặc biệt cần lưu ý', 'textarea'], ['drawbacks', 'Điểm trừ', 'textarea'],
+    ['sellingPoints', 'Điểm đặc biệt cần lưu ý', 'textarea'],
+  ]],
+  ['Điểm trừ', [
+    ['drawbacks', 'Điểm trừ', 'textarea'],
   ]],
   ['Bài viết mô tả', [
     ['listingContent', 'Bài viết mô tả', 'textarea'],
@@ -89,7 +92,7 @@ function duplicatePropertyCodeKeys(properties) {
 }
 
 function inventoryCodeCell(value, duplicates) {
-  const code = esc(value || 'Chưa đặt mã');
+  const code = esc(propertyCodeText(value) || 'Chưa đặt mã');
   return duplicates.has(propertyCodeKey(value))
     ? '<span class="duplicate-property-code"><b>' + code + '</b><small>Trùng mã</small></span>'
     : '<b>' + code + '</b>';
@@ -166,7 +169,7 @@ function propertyEditorData(values) {
 function propertyField(property, [key, label, kind]) {
   const value = property[key] ?? '';
   if (key === 'propertyCode') {
-    return `<div><label>${label}<input name="propertyCode" value="${esc(value)}" aria-describedby="property-code-warning" placeholder="Nhập mã BĐS của bạn" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><small id="property-code-warning" class="property-code-warning" role="status"></small></div>`;
+    return `<div><label>${label}<input name="propertyCode" value="${esc(propertyCodeText(value))}" aria-describedby="property-code-warning" placeholder="Nhập mã BĐS của bạn" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><small id="property-code-warning" class="property-code-warning" role="status"></small></div>`;
   }
   if (key === 'neighborhood') {
     return `<div class="property-neighborhood"><label>${label}<input name="neighborhood" value="${esc(value)}" placeholder="Gõ hoặc chọn tên khu dân cư" autocomplete="off"></label><div class="property-neighborhood-suggestions" aria-label="KDC đã lưu" hidden></div></div>`;
@@ -226,7 +229,7 @@ function editProp(id, imported=null, review='') {
     const fieldLayout = title === 'Địa chỉ' ? '<div class="property-street-row">'+inputs+'</div>' : inputs;
     const draftActions = !propertyAiWritingPaused && title === 'Bài viết mô tả' ? '<div class="property-writing-actions"><button type="button" id="property-write-gpt">Viết bằng ChatGPT</button><p id="property-write-status" role="status"></p></div>' : '';
     const section = `<fieldset class="property-fields"><legend>${title}</legend>${address}${fieldLayout}${contact}${draftActions}</fieldset>`;
-    return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí - Tiện ích, điểm cần lưu ý và điểm trừ</summary>' + section + '</details>' : section;
+    return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí - Tiện ích</summary>' + section + '</details>' : section;
   }).join('');
   const editorId = property?.id || uid();
   let media;
@@ -256,7 +259,7 @@ function editProp(id, imported=null, review='') {
     const priceVnd = validVnd(values.priceVnd);
     if (String(values.priceVnd??'').trim() && priceVnd===null) {alert('Giá bán phải là số nguyên VNĐ.');return false;}
     if (!normalizeLocation(values)) return false;
-    values.propertyCode = values.propertyCode.trim();
+    values.propertyCode = propertyCodeText(values.propertyCode);
     values.neighborhood = values.neighborhood.trim();
     if (showDuplicateWarning(values.propertyCode)) {
       propertyCode.focus();
@@ -496,7 +499,15 @@ function setupPropertyCodeWarning(form, editorId) {
     if (codeWarning.textContent !== message) codeWarning.textContent = message;
     return duplicate;
   };
-  const checkCode = () => showDuplicateWarning(propertyCode.value.trim());
+  const checkCode = () => {
+    if (propertyCode.value.includes('.')) {
+      const end = propertyCode.selectionStart ?? propertyCode.value.length;
+      const position = end - (propertyCode.value.slice(0, end).match(/\./g) || []).length;
+      propertyCode.value = propertyCode.value.replace(/\./g, '');
+      propertyCode.setSelectionRange(position, position);
+    }
+    showDuplicateWarning(propertyCode.value);
+  };
   propertyCode.addEventListener('input', checkCode);
   propertyCode.addEventListener('change', checkCode);
   checkCode();
@@ -883,9 +894,13 @@ function quickInventoryLocationMatch(property, neighborhood, street) {
 }
 
 function searchProperty(property, query) {
-  const keys = ['id', 'propertyCode', 'name', 'address', 'neighborhood', 'street', 'mapSheet', 'parcel', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
+  const keys = ['id', 'propertyCode', 'name', 'address', 'neighborhood', 'street', 'summary', 'listingContent', 'contact', 'owner', 'phone', 'contactZalo', 'contactFacebook'];
   const text = lookupKey([...keys.map(key => property[key]), propertyLocation(property)].join(' '));
-  return lookupKey(query).split(/\s+/).every(word => text.includes(word));
+  const code = propertyCodeKey(property.propertyCode);
+  return lookupKey(query).split(/\s+/).every(word => {
+    const term = propertyCodeKey(word);
+    return text.includes(word) || (term && code.includes(term));
+  });
 }
 
 function propertyCard(property, index, duplicates, inDescription = false) {
@@ -898,17 +913,34 @@ function propertyCard(property, index, duplicates, inDescription = false) {
   return '<div class="inventory-product-card"><div class="inventory-product-cover">'+thumb+
     inventoryCodeCell(property.propertyCode,duplicates)+'</div><div class="inventory-product-info"><strong class="inventory-product-price">'+esc(price)+'</strong>'+
     '<span>Loại SP <b>'+esc(type)+'</b></span><span>Xã/Phường <b>'+esc(ward)+'</b></span>'+
-    (inDescription ? '' : '<div class="inventory-product-actions"><button type="button" onclick="viewPropertyDescription('+index+')">Mô tả chi tiết</button>'+
-      '<button type="button" onclick="sharePropertyAt('+index+')">Gởi khách/Đăng tin</button></div>')+
+    (inDescription ? '' : '<div class="inventory-product-actions"><button type="button" onclick="viewPropertyDescription('+index+')">Thông tin BĐS</button></div>')+
     '</div></div>';
+}
+
+function compareInventoryPrices(first, second, direction) {
+  const a = propertyPriceVnd(first), b = propertyPriceVnd(second);
+  if (!(a > 0)) return b > 0 ? 1 : 0;
+  if (!(b > 0)) return -1;
+  return direction === 'asc' ? a - b : b - a;
+}
+
+function inventoryRoadMatches(property, criteria) {
+  const connection = lookupKey(property.roadConnection).replace(/^duong\s+/, '');
+  const access = lookupKey(property.roadAccess).replace(/^duong\s+/, '');
+  const minimum = Number(criteria.width);
+  const width = Number(String(property.roadWidth ?? '').replace(',', '.'));
+  return (!criteria.access || access === lookupKey(criteria.access).replace(/^duong\s+/, '')) &&
+    (!criteria.connection || connection === lookupKey(criteria.connection)) &&
+    (!(minimum > 0) || width >= minimum);
 }
 
 function inventoryProductRows() {
   const duplicates = duplicatePropertyCodeKeys(db.properties);
   const items = db.properties.map((p, index) => ({p, index})).filter(({p}) =>
-    parcelMatch(p) && priceMatch(p) && quickInventoryLocationMatch(p, neighborhoodFilter, streetFilter) &&
+    parcelMatch(p) && priceMatch(p) && inventoryRoadMatches(p,inventoryRoadFilters) && quickInventoryLocationMatch(p, neighborhoodFilter, streetFilter) &&
     searchProperty(p,q) && (!filter || p.status === filter) &&
     (!typeFilter || (propertyType(p.type) || 'Chưa phân loại') === typeFilter));
+  if (priceSort) items.sort((first, second) => compareInventoryPrices(first.p,second.p,priceSort));
   return '<div class="inventory-product-list">'+items.map(({p,index}) => propertyCard(p,index,duplicates)).join('')+'</div>';
 }
 
@@ -984,7 +1016,7 @@ function compactPropertyFacts(property) {
   ];
   const more = [
     ['Vị trí - Tiện ích', fields.get('publicAmenities')],
-    ['Điểm cần lưu ý', fields.get('sellingPoints')], ['Điểm trừ', fields.get('drawbacks')],
+    ['Điểm cần lưu ý', fields.get('sellingPoints')],
   ];
   const contact = [
     ['Người gửi', uniquePropertyText([fields.get('owner'),fields.get('senderRole')]).join(' · ')],
@@ -992,7 +1024,7 @@ function compactPropertyFacts(property) {
   ];
   let article = fields.get('listingContent') || '';
   if (article === buildPropertySocialDraft(property)) article = '';
-  return {blocks,more,contact,article};
+  return {blocks,more,contact,article,drawbacks:fields.get('drawbacks')};
 }
 
 function compactPropertyFactList(rows) {
@@ -1007,17 +1039,18 @@ function viewPropertyDescription(index) {
   const property = db.properties[index];
   if (!property) return;
   const dialog = $('dlg');
-  const {blocks,more,contact,article} = compactPropertyFacts(property);
+  const {blocks,more,contact,article,drawbacks} = compactPropertyFacts(property);
   const summary = blocks.map(([title,rows], index) => {
     const list = compactPropertyFactList(rows);
     return list ? '<section class="property-detail-facts property-detail-facts-'+index+'"><h3>'+esc(title)+'</h3>'+list+'</section>' : '';
   }).join('');
   const disclosure = (label, content) => content ? '<details><summary>'+esc(label)+'</summary>'+content+'</details>' : '';
   dialog.innerHTML = '<div class="property-detail compact-property-detail">'+
-    '<div class="property-detail-header"><h2>Mô tả chi tiết</h2></div>'+
+    '<div class="property-detail-header"><h2>Thông tin BĐS</h2></div>'+
     propertyCard(property,index,duplicatePropertyCodeKeys(db.properties),true)+
     '<div class="property-fact-grid">'+summary+'</div>'+
-    disclosure('Vị trí - Tiện ích và lưu ý',compactPropertyFactList(more))+
+    disclosure('Vị trí - Tiện ích',compactPropertyFactList(more))+
+    disclosure('Điểm trừ',drawbacks?'<p class="property-description">'+esc(drawbacks)+'</p>':'')+
     disclosure('Liên hệ nội bộ',compactPropertyFactList(contact))+
     disclosure('Bài viết mô tả',article?'<p class="property-description">'+esc(article)+'</p>':'')+
     '<details id="description-album"><summary>Ảnh / Video</summary><div class="toolbar"><button type="button" id="desc-open-album">Mở thư mục ảnh / video</button></div><div id="property-album-preview" class="property-detail-media"></div></details>'+
@@ -1025,7 +1058,7 @@ function viewPropertyDescription(index) {
     '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-delete" class="delete-property">Xóa BĐS</button>'+
     '<button type="button" id="desc-share" class="primary">Chia sẻ</button></div></div>';
   $('desc-close').onclick = () => dialog.close();
-  $('desc-share').onclick = () => switchPropertyDialog(dialog, () => sharePropertyAt(db.properties.findIndex(item => item.id === property.id), true));
+  $('desc-share').onclick = () => switchPropertyDialog(dialog, () => sharePropertyAt(db.properties.findIndex(item => item.id === property.id)));
   $('desc-open-album').onclick = () => switchPropertyDialog(dialog, () => openPropertyMedia(db.properties.findIndex(item => item.id === property.id)));
   $('desc-info').onclick = () => switchPropertyDialog(dialog, () => editProp(property.id));
   $('desc-delete').onclick = async () => {
@@ -1257,11 +1290,10 @@ async function openPropertyMedia(index) {
   dlg.showModal();lock(true);try{await refresh();}catch(e){status.textContent='Chưa truy cập được kho ảnh: '+e.message;}finally{lock(false);}
 }
 
-async function sharePropertyAt(index, fromDescription = false){
+async function sharePropertyAt(index){
  if(!user||busy)return;
  const p=db.properties[index];if(!p)return;
  const dlg=$('dlg'),account=user.id;
- let quickPost=false;
  const groups=propertyDescriptionSections(p,true);
  const available=groups.flatMap(([, fields])=>fields);
  const choices=groups.map(([group, fields])=>'<section class="share-form-group"><h3>'+esc(group)+'</h3><div class="customer-grid">'+
@@ -1269,9 +1301,7 @@ async function sharePropertyAt(index, fromDescription = false){
     (value?'':' disabled')+'><span>'+esc(label)+
     (!publicShareField(key)?'<small class="muted"> · '+(key==='listingContent'?'Nội dung đã lưu':'Nội bộ')+'</small>':'')+
     (!value?'<small class="muted"> · Chưa nhập</small>':'')+'</span></label>').join('')+'</div></section>').join('');
- const modeBar=fromDescription?'':'<div class="toolbar"><button type="button" id="share-mode-customer">Gởi khách</button>'+
-  '<button type="button" id="share-mode-post">Đăng tin nhanh</button></div>';
- dlg.innerHTML='<div class="quick-property-share"><h2>'+(fromDescription?'Chia sẻ':'Gởi khách/Đăng tin')+'</h2>'+modeBar+
+ dlg.innerHTML='<div class="quick-property-share"><h2>Chia sẻ</h2>'+
   '<fieldset><legend>Chọn thông tin từ hồ sơ</legend><div class="toolbar">'+
   '<button type="button" id="share-fields-all">Chọn tất cả trường đã nhập</button><button type="button" id="share-fields-none">Bỏ chọn</button></div>'+
   '<div class="share-field-list">'+choices+'</div><p id="share-internal-status" class="muted" role="status" hidden></p></fieldset>'+
@@ -1280,25 +1310,19 @@ async function sharePropertyAt(index, fromDescription = false){
   '<label>Chọn tệp từ thiết bị<input id="share-local" type="file" accept="image/*,video/*" multiple></label><div id="share-local-list"></div>'+
   '<div id="share-photo" class="share-media-grid"></div></details>'+
   '<div class="toolbar quick-share-actions"><button class="primary" type="button" id="share-send" disabled>Gởi nhanh</button>'+
-  '<button type="button" id="share-close">'+(fromDescription?'Về mô tả':'Đóng')+'</button></div>'+
+  '<button type="button" id="share-close">Về thông tin BĐS</button></div>'+
   '<p id="share-status" role="status" class="muted"></p></div>';
  const photo=$('share-photo'),send=$('share-send'),status=$('share-status'),desc=$('share-description');
- const customerMode=$('share-mode-customer'),postMode=$('share-mode-post');
- const groupsInDialog=[...dlg.querySelectorAll('.share-form-group')];
  const options=Array.from(dlg.querySelectorAll('[data-share-option]'));
  const checks=new Map(options.map(row=>[row.dataset.shareOption,row.querySelector('input')]));
  const publicDefaults=new Set(available.filter(({key,value})=>value&&publicShareField(key)).map(({key})=>key));
- const getFields=()=>available.filter(({key})=>checks.get(key).checked&&(!quickPost||publicShareField(key)));
+ const getFields=()=>available.filter(({key})=>checks.get(key).checked);
  const savedArticle=available.find(({key})=>key==='listingContent')?.value;
  const generatedArticle=savedArticle&&savedArticle===buildPropertySocialDraft(p);
  const postText=fields=>{
   const included=new Set(fields.map(({key})=>key));
   const repeatsTemplate=generatedArticle&&publicDefaults.size>0&&[...publicDefaults].every(key=>included.has(key));
   return buildPropertyListingPost(repeatsTemplate?fields.filter(({key})=>key!=='listingContent'):fields,p.status);
- };
- const modes={
-  customer:{keys:new Set(),text:''},
-  post:{keys:new Set(publicDefaults),text:postText(available.filter(({key})=>publicDefaults.has(key)))},
  };
  let entries=[],files=[],localFiles=[],generation=0,closed=false,preparing=false,mediaError='';
  const content=()=>desc.value.trim();
@@ -1314,45 +1338,19 @@ async function sharePropertyAt(index, fromDescription = false){
   updateInternalNote();
   updateActions();
  };
- const setMode=isPost=>{
-  quickPost=isPost;
-  customerMode?.setAttribute('aria-pressed',String(!isPost));
-  postMode?.setAttribute('aria-pressed',String(isPost));
-  const current=isPost?modes.post:modes.customer;
-  for(const row of options){
-   const key=row.dataset.shareOption;
-   row.hidden=isPost&&!publicShareField(key);
-   checks.get(key).checked=!row.hidden&&current.keys.has(key);
-  }
-  for(const group of groupsInDialog)group.hidden=!group.querySelector('[data-share-option]:not([hidden])');
-  desc.value=current.text;
-  send.textContent=isPost?'Chia sẻ để đăng tin':fromDescription?'Chia sẻ':'Gởi nhanh';
-  updateInternalNote();
-  updateActions();
- };
- const switchMode=isPost=>{
-  if(quickPost===isPost)return;
-  const current=quickPost?modes.post:modes.customer;
-  current.keys=new Set(getFields().map(({key})=>key));
-  current.text=content();
-  setMode(isPost);
- };
- if(customerMode)customerMode.onclick=()=>switchMode(false);
- if(postMode)postMode.onclick=()=>switchMode(true);
  for(const check of checks.values())check.onchange=refreshContent;
  const chooseFields=on=>{
-  for(const [key,check] of checks)check.checked=on&&!check.disabled&&(!quickPost||publicShareField(key));
+  for(const check of checks.values())check.checked=on&&!check.disabled;
   refreshContent();
  };
  $('share-fields-none').onclick=()=>chooseFields(false);
  $('share-fields-all').onclick=()=>chooseFields(true);
  desc.oninput=updateActions;
- setMode(false);
+ refreshContent();
 
  const storage=client.storage.from('property-media'),root=account+'/'+p.id+'/marketing';
  const active=()=>!closed&&photo.isConnected&&user?.id===account;
  $('share-close').onclick=()=>{
-  if(!fromDescription){dlg.close();return;}
   switchPropertyDialog(dlg,()=>viewPropertyDescription(db.properties.findIndex(item=>item.id===p.id)));
  };
  dlg.addEventListener('close',()=>{closed=true;generation++;},{once:true});
