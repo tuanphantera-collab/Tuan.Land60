@@ -99,17 +99,73 @@ input[name="propertyCode"][aria-invalid="true"]{border:2px solid #b42318;backgro
 <script src="smart-import.js"></script>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const empty=()=>({properties:[],posts:[],sites:['Batdongsan.com.vn','Nhà Tốt','Mogi.vn','Facebook','Zalo','TikTok','Muaban.net','Alonhadat.com.vn']});let db=empty(),tab='Kho hàng',q='',filter='';const today=()=>new Date().toLocaleDateString('sv-SE');const uid=()=>crypto.randomUUID();let client,user,revision=null,snapshotExists=false,busy=false,committed=empty();const clone=x=>JSON.parse(JSON.stringify(x));
-async function save(){if(busy||!user)return;busy=true;document.getElementById('workspace').inert=true;$('syncstatus').textContent='Đang lưu...';try{normalizeInventorySenderRoles(db);normalizeInventoryPropertyCodes(db);let next=clone(db);
-let result;
-if (!snapshotExists) {
-  result = await client.from('inventory_snapshot').insert({user_id:user.id,data:next,revision:1}).select('revision').single();
-} else {
-  const update = client.from('inventory_snapshot').update({data:next,revision:(revision ?? 0)+1}).eq('user_id',user.id);
-  const matched = revision===null ? update.is('revision',null) : update.eq('revision',revision);
-  result = await matched.select('revision').maybeSingle();
+function inventoryFromSnapshot(snapshot) {
+  const next = clone(snapshot);
+  normalizeInventorySenderRoles(next);
+  removePropertyCodeDots(next);
+  return next;
 }
-if(result.error||!result.data)throw Error(result.error?.message||'Dữ liệu đã thay đổi trên thiết bị khác.');revision=result.data.revision;snapshotExists=true;committed=next;$('syncstatus').textContent='Đã lưu trực tuyến';return true;}catch(e){db=clone(committed);$('syncstatus').textContent='Chưa lưu';alert('Không lưu được: '+e.message+' Hãy tải mới và nhập lại thay đổi.');return false;}finally{busy=false;$('workspace').inert=false;render()}}
-async function reloadCloud(){if(busy||!user)return;busy=true;$('workspace').inert=true;try{let r=await client.from('inventory_snapshot').select('data,revision').eq('user_id',user.id).maybeSingle();if(r.error)throw r.error;db=r.data?clone(r.data.data):empty();normalizeInventorySenderRoles(db);normalizeInventoryPropertyCodes(db);revision=r.data?.revision??null;snapshotExists=!!r.data;committed=clone(db);render();$('syncstatus').textContent='Đã tải dữ liệu trực tuyến';$('workspace').hidden=false;$('login').hidden=true;}catch(e){$('loginmsg').textContent='Không tải được dữ liệu: '+e.message;$('syncstatus').textContent='Lỗi tải dữ liệu';}finally{busy=false;$('workspace').inert=false}}
+
+async function save() {
+  if (busy || !user) return false;
+  normalizeInventorySenderRoles(db);
+  removePropertyCodeDots(db);
+  return saveInventorySnapshot(clone(db));
+}
+
+async function saveInventorySnapshot(next) {
+  if (busy || !user) return false;
+  busy = true;
+  $('workspace').inert = true;
+  $('syncstatus').textContent = 'Đang lưu...';
+  try {
+    let result;
+    if (!snapshotExists) {
+      result = await client.from('inventory_snapshot').insert({user_id:user.id,data:next,revision:1}).select('revision').single();
+    } else {
+      const update = client.from('inventory_snapshot').update({data:next,revision:(revision ?? 0)+1}).eq('user_id',user.id);
+      const matched = revision===null ? update.is('revision',null) : update.eq('revision',revision);
+      result = await matched.select('revision').maybeSingle();
+    }
+    if (result.error || !result.data) throw Error(result.error?.message || 'Dữ liệu đã thay đổi trên thiết bị khác.');
+    revision = result.data.revision;
+    snapshotExists = true;
+    committed = next;
+    $('syncstatus').textContent = 'Đã lưu trực tuyến';
+    return true;
+  } catch(error) {
+    db = inventoryFromSnapshot(committed);
+    $('syncstatus').textContent = 'Chưa lưu';
+    alert('Không lưu được: '+error.message+' Hãy tải mới và nhập lại thay đổi.');
+    return false;
+  } finally {
+    busy = false;
+    $('workspace').inert = false;
+    render();
+  }
+}
+
+async function saveDotlessPropertyCodes() {
+  if (busy || !user || !snapshotExists) return;
+  const next = clone(committed);
+  const changed = removePropertyCodeDots(next);
+  if (changed && await saveInventorySnapshot(next)) {
+    $('syncstatus').textContent = 'Đã lưu '+changed+' mã BĐS đã bỏ dấu chấm.';
+  }
+}
+
+function propertyCodeStatus() {
+  if (!snapshotExists || !committed.properties.length) return '';
+  const pending = committed.properties.filter(property => typeof property.propertyCode === 'string' &&
+    property.propertyCode.includes('.')).length;
+  if (pending) return '<div class="toolbar"><button type="button" onclick="saveDotlessPropertyCodes()">Lưu mã BĐS bỏ dấu chấm ('+pending+')</button></div>';
+  const duplicates = duplicatePropertyCodeKeys(committed.properties);
+  const records = committed.properties.filter(property => duplicates.has(propertyCodeKey(property.propertyCode))).length;
+  return '<p id="property-code-status" class="muted">Mã BĐS không dấu chấm đã lưu · '+committed.properties.length+
+    ' hồ sơ · '+(records?records+' hồ sơ trùng mã, đã tô đỏ.':'Không có mã trùng.')+'</p>';
+}
+
+async function reloadCloud(){if(busy||!user)return;busy=true;$('workspace').inert=true;try{let r=await client.from('inventory_snapshot').select('data,revision').eq('user_id',user.id).maybeSingle();if(r.error)throw r.error;committed=r.data?clone(r.data.data):empty();db=inventoryFromSnapshot(committed);revision=r.data?.revision??null;snapshotExists=!!r.data;render();$('syncstatus').textContent='Đã tải dữ liệu trực tuyến';$('workspace').hidden=false;$('login').hidden=true;}catch(e){$('loginmsg').textContent='Không tải được dữ liệu: '+e.message;$('syncstatus').textContent='Lỗi tải dữ liệu';}finally{busy=false;$('workspace').inert=false}}
 async function logout(){if(busy)return;let r=await client.auth.signOut();if(r.error)return alert(r.error.message);location.reload()}
 const sessionOnlyKey = 'kho-bds-session-only';
 function browserAuthStorage(name) {
@@ -386,7 +442,7 @@ function inventorySearchPanel() {
     '<small id="parcel-count" class="muted" aria-live="polite"></small></div>';
 }
 
-function render(){ $('nav').innerHTML=[['Kho hàng',['Kho hàng','Nhập kho','Săn hàng chính chủ']],['Danh bạ',['Khách hàng','Đầu nguồn']],['Quản lý đăng tin',['Đăng tin','AI Marketing']]].map(([label,tabs])=>`<div class="nav-group"><strong>${label}</strong><div class="nav-buttons">${tabs.map(t=>`<button class="${tab===t?'active':''}" onclick="go('${t}')">${({'Kho hàng':'Rổ hàng chung','Săn hàng chính chủ':'Tìm SP chính chủ','Đăng tin':'Trợ lý nhắc việc đăng tin','AI Marketing':'Trợ lý AI','Website':'Kênh đăng'})[t]||t}</button>`).join('')}</div></div>`).join('');let active=db.properties.filter(p=>p.status==='Đang bán');let stats=[['Đang bán',active.length],['Giá trị kho',formatVnd(active.reduce((sum,p)=>sum+(propertyPriceVnd(p)??0),0))],['Chưa phủ kênh',active.reduce((s,p)=>s+db.sites.filter(w=>!db.posts.some(x=>x.pid===p.id&&x.site===w&&['Đang đăng','Sắp hết hạn'].includes(state(x)))).length,0)],['Tin hết hạn',db.posts.filter(p=>state(p)==='Hết hạn').length],['Sắp hết hạn',db.posts.filter(p=>state(p)==='Sắp hết hạn').length]];let h='';if(tab==='Tổng quan'){h=`<section class="home-intro"><h2>Trung tâm công việc</h2><p class="muted">Tìm nguồn hàng, nhập kho và chuẩn bị nội dung đăng tin mỗi ngày.</p>${homeReminders()}<div class="home-actions">${[['01','NHẬP KHO HÀNG','Thêm sản phẩm hoặc nhập dữ liệu từ Facebook, Zalo, VDBS và website.','Nhập kho','Mở nhập kho'],['02','NGUỒN HÀNG CHÍNH CHỦ','Tìm nguồn công khai theo bộ từ khóa đã chọn.','Săn hàng chính chủ','Săn hàng'],['03','KẾ HOẠCH ĐĂNG TIN HÀNG NGÀY','Xem trạng thái đăng tin, tin cần xử lý và chuẩn bị bài mới.','Đăng tin','Quản lý đăng tin'],['04','TRA CỨU KHO HÀNG','Tìm nhanh theo mã BĐS, phường/xã, số tờ và số thửa.','Kho hàng','Tra cứu'],['05','AI MARKETING','Soạn bài Facebook, Zalo, TikTok và website.','AI Marketing','Soạn nội dung']].map(([n,title,desc,target,action])=>`<button class="home-action" onclick="go('${target}')"><span class="home-num">${n}</span><strong>${title}</strong><span class="home-desc">${desc}</span><span class="home-link">${action} →</span></button>`).join('')}</div><div class="home-extra"><button onclick="editProp()">+ Thêm BĐS thủ công</button><button onclick="go('Nhập kho')">Hàng chờ duyệt (${Array.isArray(db.importQueue)?db.importQueue.length:0})</button></div></section>`}if(tab==='Kho hàng'){h=`<section><h2>Rổ hàng chung</h2>${inventoryOverview(db.properties)}${db.propertyFormSync?'<p class="muted" id="property-form-sync-result">Đã đồng bộ '+db.propertyFormSync.total+' hồ sơ theo form mới. Tạo '+db.propertyFormSync.generated+' mô tả.'+(db.propertyFormSync.skipped?' '+db.propertyFormSync.skipped+' hồ sơ thiếu dữ kiện để viết mô tả.':'')+'</p>':db.properties.length?'<div class="toolbar"><button onclick="syncLatestPropertyForm()">Đồng bộ hồ sơ theo form mới</button></div>':''}<div class="inventory-entry"><div><strong>Nhập kho hàng</strong><p class="muted">Thêm BĐS mới hoặc nhập nguồn từ Facebook, Zalo, VDBS và website.</p></div><div class="toolbar"><button class="primary" onclick="editProp()">+ Thêm BĐS</button><button onclick="openLandImageImport()">AI đọc ảnh giấy đất</button><button onclick="go('Nhập kho')">Nhập từ nguồn / file →</button><button onclick="downloadInventoryExcel()">Tải Excel Kho hàng</button><button onclick="exportVdbs()">Xuất Excel VDBSP</button></div></div>${inventorySearchPanel()}<div class="scroll" id="rows"></div></section>`}if(tab==='Đăng tin')h='<section><h2>Trợ lý nhắc việc đăng tin</h2><p>Đang tạm ngưng nhắc việc. Chưa có lịch đăng Facebook hoặc Zalo.</p><p class="muted">Không nhắc đăng website hoặc nhắc hàng ngày.</p></section>';if(tab==='Khách hàng')h=crmView('customers');if(tab==='Đầu nguồn')h=ownerInventoryView();if(tab==='Săn hàng chính chủ')h=huntView();if(tab==='Nhập kho')h='<section class="compact-entry"><button class="primary" onclick="editProp()">+ Thêm BĐS</button> <button onclick="go(\'Nhập / xuất Excel\')">Nhập / xuất Excel</button></section>'+importView();if(tab==='AI Marketing')h=assistantView();if(tab==='Website')h='<section><h2>Kênh đăng</h2><p class="muted">Mở Facebook, Zalo và website đăng tin. Đây là liên kết truy cập, chưa tự động đăng bài.</p>'+db.sites.map(s=>`<p>${esc(s)} ${siteLink(s)}</p>`).join('')+'<form onsubmit="event.preventDefault();let s=this.site.value.trim();if(s&&!db.sites.includes(s)){db.sites.push(s);save()}"><input name="site" required placeholder="Tên website"><button class="primary">Thêm kênh</button></form></section>';if(tab==='Nhập / xuất Excel')h=excelTransferView(); $('app').innerHTML=h;if(tab==='Kho hàng')setupQuickInventorySuggestions();if(tab==='AI Marketing')assistantMode('import'); rows()}
+function render(){ $('nav').innerHTML=[['Kho hàng',['Kho hàng','Nhập kho','Săn hàng chính chủ']],['Danh bạ',['Khách hàng','Đầu nguồn']],['Quản lý đăng tin',['Đăng tin','AI Marketing']]].map(([label,tabs])=>`<div class="nav-group"><strong>${label}</strong><div class="nav-buttons">${tabs.map(t=>`<button class="${tab===t?'active':''}" onclick="go('${t}')">${({'Kho hàng':'Rổ hàng chung','Săn hàng chính chủ':'Tìm SP chính chủ','Đăng tin':'Trợ lý nhắc việc đăng tin','AI Marketing':'Trợ lý AI','Website':'Kênh đăng'})[t]||t}</button>`).join('')}</div></div>`).join('');let active=db.properties.filter(p=>p.status==='Đang bán');let stats=[['Đang bán',active.length],['Giá trị kho',formatVnd(active.reduce((sum,p)=>sum+(propertyPriceVnd(p)??0),0))],['Chưa phủ kênh',active.reduce((s,p)=>s+db.sites.filter(w=>!db.posts.some(x=>x.pid===p.id&&x.site===w&&['Đang đăng','Sắp hết hạn'].includes(state(x)))).length,0)],['Tin hết hạn',db.posts.filter(p=>state(p)==='Hết hạn').length],['Sắp hết hạn',db.posts.filter(p=>state(p)==='Sắp hết hạn').length]];let h='';if(tab==='Tổng quan'){h=`<section class="home-intro"><h2>Trung tâm công việc</h2><p class="muted">Tìm nguồn hàng, nhập kho và chuẩn bị nội dung đăng tin mỗi ngày.</p>${homeReminders()}<div class="home-actions">${[['01','NHẬP KHO HÀNG','Thêm sản phẩm hoặc nhập dữ liệu từ Facebook, Zalo, VDBS và website.','Nhập kho','Mở nhập kho'],['02','NGUỒN HÀNG CHÍNH CHỦ','Tìm nguồn công khai theo bộ từ khóa đã chọn.','Săn hàng chính chủ','Săn hàng'],['03','KẾ HOẠCH ĐĂNG TIN HÀNG NGÀY','Xem trạng thái đăng tin, tin cần xử lý và chuẩn bị bài mới.','Đăng tin','Quản lý đăng tin'],['04','TRA CỨU KHO HÀNG','Tìm nhanh theo mã BĐS, phường/xã, số tờ và số thửa.','Kho hàng','Tra cứu'],['05','AI MARKETING','Soạn bài Facebook, Zalo, TikTok và website.','AI Marketing','Soạn nội dung']].map(([n,title,desc,target,action])=>`<button class="home-action" onclick="go('${target}')"><span class="home-num">${n}</span><strong>${title}</strong><span class="home-desc">${desc}</span><span class="home-link">${action} →</span></button>`).join('')}</div><div class="home-extra"><button onclick="editProp()">+ Thêm BĐS thủ công</button><button onclick="go('Nhập kho')">Hàng chờ duyệt (${Array.isArray(db.importQueue)?db.importQueue.length:0})</button></div></section>`}if(tab==='Kho hàng'){h=`<section><h2>Rổ hàng chung</h2>${inventoryOverview(db.properties)}${propertyCodeStatus()}${db.propertyFormSync?'<p class="muted" id="property-form-sync-result">Đã đồng bộ '+db.propertyFormSync.total+' hồ sơ theo form mới. Tạo '+db.propertyFormSync.generated+' mô tả.'+(db.propertyFormSync.skipped?' '+db.propertyFormSync.skipped+' hồ sơ thiếu dữ kiện để viết mô tả.':'')+'</p>':db.properties.length?'<div class="toolbar"><button onclick="syncLatestPropertyForm()">Đồng bộ hồ sơ theo form mới</button></div>':''}<div class="inventory-entry"><div><strong>Nhập kho hàng</strong><p class="muted">Thêm BĐS mới hoặc nhập nguồn từ Facebook, Zalo, VDBS và website.</p></div><div class="toolbar"><button class="primary" onclick="editProp()">+ Thêm BĐS</button><button onclick="openLandImageImport()">AI đọc ảnh giấy đất</button><button onclick="go('Nhập kho')">Nhập từ nguồn / file →</button><button onclick="downloadInventoryExcel()">Tải Excel Kho hàng</button><button onclick="exportVdbs()">Xuất Excel VDBSP</button></div></div>${inventorySearchPanel()}<div class="scroll" id="rows"></div></section>`}if(tab==='Đăng tin')h='<section><h2>Trợ lý nhắc việc đăng tin</h2><p>Đang tạm ngưng nhắc việc. Chưa có lịch đăng Facebook hoặc Zalo.</p><p class="muted">Không nhắc đăng website hoặc nhắc hàng ngày.</p></section>';if(tab==='Khách hàng')h=crmView('customers');if(tab==='Đầu nguồn')h=ownerInventoryView();if(tab==='Săn hàng chính chủ')h=huntView();if(tab==='Nhập kho')h='<section class="compact-entry"><button class="primary" onclick="editProp()">+ Thêm BĐS</button> <button onclick="go(\'Nhập / xuất Excel\')">Nhập / xuất Excel</button></section>'+importView();if(tab==='AI Marketing')h=assistantView();if(tab==='Website')h='<section><h2>Kênh đăng</h2><p class="muted">Mở Facebook, Zalo và website đăng tin. Đây là liên kết truy cập, chưa tự động đăng bài.</p>'+db.sites.map(s=>`<p>${esc(s)} ${siteLink(s)}</p>`).join('')+'<form onsubmit="event.preventDefault();let s=this.site.value.trim();if(s&&!db.sites.includes(s)){db.sites.push(s);save()}"><input name="site" required placeholder="Tên website"><button class="primary">Thêm kênh</button></form></section>';if(tab==='Nhập / xuất Excel')h=excelTransferView(); $('app').innerHTML=h;if(tab==='Kho hàng')setupQuickInventorySuggestions();if(tab==='AI Marketing')assistantMode('import'); rows()}
 function opts(a,v){return a.map(x=>`<option ${x===v?'selected':''} value="${esc(x)}">${esc(x||'Tất cả')}</option>`).join('')}function rows(){if(!$('rows'))return;let h='';if(tab==='Kho hàng'){h=inventoryProductRows()}else{let list=db.posts.map(p=>({...p,st:state(p)}));for(let p of db.properties.filter(x=>x.status==='Đang bán'))for(let site of db.sites)if(!db.posts.some(x=>x.pid===p.id&&x.site===site))list.push({pid:p.id,site,st:'Chưa đăng'});h='<table><tr><th><input type="checkbox" aria-label="Chọn tất cả tin đang hiển thị" onchange="selectPostRows(this.checked)"></th><th>Sản phẩm</th><th>Kênh</th><th>Nhóm kênh</th><th>Trạng thái</th><th>Ngày đăng</th><th>Hết hạn</th><th>Chi phí</th><th>Thao tác</th></tr>'+list.filter(p=>!isHiddenPost(p)&&(!filter||p.st===filter)&&(!channelFilter||(channelFilter==='social'?socialChannel(p.site):!socialChannel(p.site)))).map(p=>`<tr><td><input type="checkbox" class="post-select" aria-label="Chọn tin" data-post="${esc(JSON.stringify({id:p.id||'',pid:p.pid,site:p.site}))}"></td><td>${esc(db.properties.find(x=>x.id===p.pid)?.name)}</td><td>${esc(p.site)}</td><td>${socialChannel(p.site)?'Mạng xã hội':'Website'}</td><td class="${color(p.st)}">${esc(p.st)}</td><td>${esc(p.start||'—')}</td><td>${esc(p.end||'—')}</td><td>${esc(p.cost||0)} đ</td><td><button data-site="${esc(p.site)}" onclick="editPost('${p.id||''}','${p.pid}',this.dataset.site)">${p.id?'Sửa':'Tạo tin'}</button> ${siteLink(p.site)} ${safeLink(p.url,'Xem tin')} <button class="delete-property" onclick="deleteOnePost(this)">Xóa</button></td></tr>`).join('')+'</table>'}$('rows').innerHTML=h;if(tab==='Kho hàng')loadInventoryThumbs();if(tab==='Kho hàng'&&$('parcel-count'))$('parcel-count').textContent=$('rows').querySelectorAll('.inventory-product-card').length+' sản phẩm phù hợp';}
 function field(k,l,v='',type='text'){return `<label>${l}<input name="${k}" type="${type}" value="${esc(v)}" ${type==='number'?'min="0" step="any"':''}></label>`}function sel(k,l,a,v){return `<label>${l}<select name="${k}">${opts(a,v)}</select></label>`}function modal(title,html,fn,action='Lưu'){$('dlg').innerHTML=`<form><h2>${title}</h2>${html}<div class="toolbar"><button class="primary">${action}</button><button type="button" onclick="document.getElementById('dlg').close()">Hủy</button></div></form>`;$('dlg').querySelector('form').onsubmit=e=>{e.preventDefault();if(fn(Object.fromEntries(new FormData(e.target)))!==false)$('dlg').close()};$('dlg').showModal()}
 function loadInventoryThumbs(){if(!user||!client)return;const nodes=[...document.querySelectorAll('.media-thumb')];const account=user.id;const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;observer.unobserve(entry.target);loadOneThumb(entry.target,account)}},{rootMargin:'100px'});nodes.forEach(n=>observer.observe(n));setTimeout(()=>observer.disconnect(),120000)}
