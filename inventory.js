@@ -1337,7 +1337,7 @@ async function openStoredPropertyFile(storage,path,file) {
       if(kind==='video'){element.controls=true;element.playsInline=true;}
       if(kind==='pdf'){
         element.title=name;
-        element.setAttribute('sandbox','');
+        element.referrerPolicy='no-referrer';
         status.textContent='Nếu PDF không hiện, bấm Tải tệp để mở trên thiết bị.';
       }else element.onerror=()=>{status.textContent='Thiết bị chưa xem được định dạng này. Bạn có thể tải tệp.';};
       objectUrl=URL.createObjectURL(kind==='pdf'?new Blob([data],{type:'application/pdf'}):data);
@@ -1353,7 +1353,7 @@ async function openStoredPropertyFile(storage,path,file) {
       const tbody=table.createTBody();
       for(const row of rows.slice(0,60)){
         const tr=tbody.insertRow();
-        for(const cell of row.slice(0,20))tr.insertCell().textContent=cell??'';
+        for(const cell of (row||[]).slice(0,20))tr.insertCell().textContent=cell??'';
       }
       body.replaceChildren(table);
       status.textContent='Xem trước trang tính đầu tiên, tối đa 60 dòng và 20 cột.';
