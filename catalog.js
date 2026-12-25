@@ -49,9 +49,25 @@ function savedLocation(item) {
   return {province: dongNaiCity, ward: dongNaiUnit(ward) || bienHoa};
 }
 
+function propertyCodeText(value) {
+  return String(value ?? '').trim().replace(/\./g, '');
+}
+
 function propertyCodeKey(value) {
-  return String(value ?? '').trim().toUpperCase()
-    .replace(/^([A-Z]+)0*(\d+[A-Z]*(?:[/-][A-Z0-9]+)*)\.0*(\d+[A-Z]*(?:[/-][A-Z0-9]+)*)$/, '$1$2.$3');
+  return propertyCodeText(value).toUpperCase();
+}
+
+function normalizeInventoryPropertyCodes(inventory) {
+  for (const property of inventory.properties) {
+    if (typeof property.propertyCode !== 'string') continue;
+    const original = property.propertyCode;
+    const code = propertyCodeText(original);
+    if (code === original) continue;
+    property.propertyCode = code;
+    if (original && typeof property.name === 'string' && property.name.endsWith(' · '+original)) {
+      property.name = property.name.slice(0, -original.length) + code;
+    }
+  }
 }
 
 function propertyLocation(item) {
