@@ -1687,7 +1687,7 @@ async function sharePropertyAt(index,{quickPost=false}={}){
   '<div class="share-field-list">'+choices+'</div><p id="share-internal-status" class="muted" role="status" hidden></p></fieldset>';
  const localPicker='<label>Chọn tệp từ thiết bị<input id="share-local" type="file" accept="image/*,video/*" multiple></label><div id="share-local-list"></div>';
  dlg.innerHTML='<div class="quick-property-share"><h2>'+(quickPost?'Đăng nhanh':'Chia sẻ')+'</h2>'+
-  (quickPost?'<p class="muted">Rà lại bài và chọn ảnh/video quảng cáo. Nếu ứng dụng không nhận phần chữ, dùng nút Sao chép bài rồi dán vào bài đăng.</p>':fieldPicker)+
+  (quickPost?'<p class="muted">Đăng kèm ảnh/video trên Zalo hoặc Facebook: bấm Sao chép bài, chia sẻ ảnh/video rồi dán bài vào phần nội dung.</p>':fieldPicker)+
   '<label>'+(quickPost?'Bài mô tả đã lưu':'Xem trước nội dung')+
   '<textarea id="share-description" rows="6" placeholder="'+(quickPost?'Hồ sơ chưa có bài mô tả. Bạn có thể nhập nội dung cho lần đăng này.':'Chọn thông tin để xem trước')+'"></textarea></label>'+
   '<details class="share-attachments"'+(quickPost?' open':'')+'><summary>'+(quickPost?'Chọn ảnh/video trong kho':'Kèm ảnh / video')+'</summary>'+
@@ -1713,7 +1713,10 @@ async function sharePropertyAt(index,{quickPost=false}={}){
  const copy=$('share-copy');
  const updateActions=()=>{
   send.disabled=preparing||!!mediaError||(!content()&&!files.length);
-  if(copy)copy.disabled=!content();
+  if(copy){
+   copy.disabled=!content();
+   send.textContent=files.length?'Chia sẻ ảnh/video':'Chia sẻ bài';
+  }
  };
  const note=$('share-internal-status');
  const updateInternalNote=()=>{
@@ -1815,7 +1818,7 @@ async function sharePropertyAt(index,{quickPost=false}={}){
   if(preparing||mediaError||!active())return;
   const text=content();
   const payload={};
-  if(text)payload.text=text;
+  if(text&&(!quickPost||!files.length))payload.text=text;
   if(files.length)payload.files=files;
   if(!Object.keys(payload).length)return;
   if(!navigator.share){
@@ -1823,16 +1826,17 @@ async function sharePropertyAt(index,{quickPost=false}={}){
    status.textContent=files.length?'Trình duyệt này không mở được bảng chia sẻ tệp.':'Trình duyệt này không mở được bảng chia sẻ. Bạn có thể chép phần văn bản đang được chọn.';
    return;
   }
-  if(quickPost&&files.length&&text&&!navigator.canShare?.(payload)&&navigator.canShare?.({files})){
-   delete payload.text;
-  }
   if(files.length&&!navigator.canShare?.(payload)){
    status.textContent='Thiết bị không hỗ trợ chia sẻ các tệp đã chọn. Bỏ tệp hoặc chọn tệp khác.';
    return;
   }
   try{
    await navigator.share(payload);
-   if(active())status.textContent=quickPost?'Kiểm tra bài trong Zalo hoặc Facebook trước khi bấm Đăng.':'Đã chuyển sang bảng chia sẻ của thiết bị.';
+   if(active()){
+    status.textContent=quickPost&&files.length&&text
+     ?'Ảnh/video đã chuyển sang bảng chia sẻ. Dán phần chữ vào ô nội dung nếu đã sao chép bài.'
+     :'Đã chuyển sang bảng chia sẻ của thiết bị.';
+   }
   }catch(error){
    if(active()&&error.name!=='AbortError')status.textContent='Chưa chia sẻ được nội dung. Thử lại.';
   }
