@@ -57,17 +57,14 @@ function propertyCodeKey(value) {
   return propertyCodeText(value).toUpperCase();
 }
 
-function normalizeInventoryPropertyCodes(inventory) {
+function removePropertyCodeDots(inventory) {
+  let changed = 0;
   for (const property of inventory.properties) {
-    if (typeof property.propertyCode !== 'string') continue;
-    const original = property.propertyCode;
-    const code = propertyCodeText(original);
-    if (code === original) continue;
-    property.propertyCode = code;
-    if (original && typeof property.name === 'string' && property.name.endsWith(' · '+original)) {
-      property.name = property.name.slice(0, -original.length) + code;
-    }
+    if (typeof property.propertyCode !== 'string' || !property.propertyCode.includes('.')) continue;
+    property.propertyCode = property.propertyCode.replace(/\./g, '');
+    changed++;
   }
+  return changed;
 }
 
 function propertyLocation(item) {
