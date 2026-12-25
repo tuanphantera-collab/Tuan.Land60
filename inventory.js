@@ -245,6 +245,16 @@ function editProp(id, imported=null, review='') {
       </div>
       <div id="property-album-preview" class="property-detail-media"></div>
     </fieldset>
+    <fieldset>
+      <legend>Giấy tờ nội bộ</legend>
+      <label>Tải tài liệu<input id="inline-documents" type="file" accept="${internalDocumentAccept}" multiple></label>
+      <p class="muted">Word, Excel, PDF và các định dạng tài liệu thông dụng. Tối đa 50 MB/tệp.</p>
+      <p id="inline-documents-status" role="status"></p>
+      <ul id="inline-documents-uploaded" hidden></ul>
+      <div class="toolbar"><button type="button" id="inline-documents-retry" hidden>Thử tải lại</button>
+      <button type="button" id="inline-documents-skip" hidden>Bỏ tệp tải lỗi</button></div>
+      <div id="property-documents"></div>
+    </fieldset>
     <fieldset><legend>Trạng thái</legend>${propertyField(values, propertyStatusField)}</fieldset>
     </div>`, values => {
     if (busy || !user || !media.canSave()) return false;
@@ -319,6 +329,7 @@ function editProp(id, imported=null, review='') {
   setupSenderDirectory(form, editorId);
   media = setupInlinePropertyMedia(editorId);
   previewPropertyAlbum(property, media.canLeave);
+  previewInternalDocuments(property, $('property-documents'));
 }
 
 
@@ -575,6 +586,28 @@ function setupQuickInventorySuggestions() {
 
 const supportedPropertyMedia = /^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i;
 const propertyMediaLimit = 50 * 1024 * 1024;
+const documentMimeByExtension = {
+  doc:'application/msword', docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls:'application/vnd.ms-excel', xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pdf:'application/pdf', txt:'text/plain', csv:'text/csv', rtf:'application/rtf',
+  odt:'application/vnd.oasis.opendocument.text', ods:'application/vnd.oasis.opendocument.spreadsheet',
+  ppt:'application/vnd.ms-powerpoint', pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+const marketingMediaAccept = 'image/*,video/*';
+const internalDocumentAccept = [...Object.keys(documentMimeByExtension).map(extension => '.'+extension),marketingMediaAccept].join(',');
+const propertyMediaExtension = name => String(name ?? '').split('.').at(-1).toLowerCase();
+const propertyStoredFileName = name => name.replace(/^[a-f0-9-]+__/i,'');
+function propertyUploadMime(file, group) {
+  const extension = propertyMediaExtension(file.name);
+  if (group === 'private' && Object.hasOwn(documentMimeByExtension,extension)) return documentMimeByExtension[extension];
+  return supportedPropertyMedia.test(file.type) ? file.type : '';
+}
+function propertyStoredPreviewKind(file) {
+  const extension = propertyMediaExtension(file.name);
+  if (['jpg','jpeg','png','webp','gif','avif','heic','heif'].includes(extension)) return 'image';
+  if (['mp4','mov','webm','m4v'].includes(extension)) return 'video';
+  return ['pdf','docx','xlsx','txt','csv'].includes(extension) ? extension : '';
+}
 
 async function listAlbumFiles(storage, folder) {
   const files = [];
@@ -607,7 +640,7 @@ async function prepareAlbumUpload(storage, folder) {
   const existing = await listAlbumFiles(storage, folder);
   const fingerprints = new Set();
   const checked = new Map();
-  return async file => {
+  return async (file, type = file.type) => {
     const fingerprint = await mediaFingerprint(file);
     if (fingerprints.has(fingerprint)) return null;
     for (const candidate of existing) {
@@ -623,7 +656,7 @@ async function prepareAlbumUpload(storage, folder) {
     }
     const name = crypto.randomUUID() + '__' + file.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
     const path = folder + '/' + name;
-    const {error} = await storage.upload(path, file, {contentType: file.type, upsert: false});
+    const {error} = await storage.upload(path, file, {contentType: type, upsert: false});
     if (error) throw error;
     fingerprints.add(fingerprint);
     return path;
@@ -655,12 +688,13 @@ function setupInlinePropertyMedia(id) {
   const dlg = $('dlg');
   const saveButton = dlg.querySelector('form button.primary');
   const cancelButton = saveButton.parentElement.querySelector('button[type="button"]');
-  const picked = $('inline-media');
-  const status = $('inline-media-status');
-  const list = $('inline-media-uploaded');
-  const retry = $('inline-media-retry');
-  const skip = $('inline-media-skip');
-  const folder = user.id + '/' + id + '/marketing';
+  const pickers = {marketing:$('inline-media'),private:$('inline-documents')};
+  const statuses = {marketing:$('inline-media-status'),private:$('inline-documents-status')};
+  const lists = {marketing:$('inline-media-uploaded'),private:$('inline-documents-uploaded')};
+  const retries = [$('inline-media-retry'),$('inline-documents-retry')];
+  const skips = [$('inline-media-skip'),$('inline-documents-skip')];
+  let lastGroup = 'marketing';
+  const root = user.id + '/' + id;
   const storage = client.storage.from(mediaBucket);
   const uploaded = [];
   const skipped = new Set();
@@ -671,11 +705,15 @@ function setupInlinePropertyMedia(id) {
 
   function updateControls() {
     const locked = uploading || saving;
-    picked.disabled = cancelButton.disabled = locked;
+    for (const input of Object.values(pickers)) input.disabled = locked;
+    cancelButton.disabled = locked;
     saveButton.disabled = locked || failures.length > 0;
-    retry.hidden = !failures.some(entry => entry.retryable);
-    skip.hidden = failures.length === 0;
-    retry.disabled = skip.disabled = locked;
+    for (const [i,group] of ['marketing','private'].entries()) {
+      const errors = failures.filter(entry=>entry.group===group);
+      retries[i].hidden = !errors.some(entry=>entry.retryable);
+      skips[i].hidden = errors.length===0;
+      retries[i].disabled = skips[i].disabled = locked;
+    }
   }
 
   function showResult() {
@@ -684,7 +722,7 @@ function setupInlinePropertyMedia(id) {
     if (skipped.size) result.push('Bỏ qua ' + skipped.size + ' tệp trùng nội dung.');
     if (failures.length) result.push(failures.map(entry => entry.file.name + ': ' + entry.reason).join(' | '));
     else if (result.length) result.push('Có thể bấm Lưu.');
-    status.textContent = result.join(' ');
+    statuses[lastGroup].textContent = result.join(' ');
     updateControls();
   }
 
@@ -693,41 +731,56 @@ function setupInlinePropertyMedia(id) {
     uploading = true;
     failures = [...retainedFailures];
     updateControls();
-    let upload;
-    for (const [index, file] of files.entries()) {
+    const uploads = new Map();
+    for (const [index, entry] of files.entries()) {
+      const {file,group} = entry;
+      lastGroup = group;
+      const status = statuses[group];
+      const mime = propertyUploadMime(file,group);
       status.textContent = 'Đang kiểm tra và tải ' + (index + 1) + '/' + files.length + ' tệp…';
-      if (!supportedPropertyMedia.test(file.type) || file.size > propertyMediaLimit) {
-        failures.push({file, retryable: false, reason: 'Định dạng không hỗ trợ hoặc quá 50 MB.'});
+      if (!mime || file.size > propertyMediaLimit) {
+        failures.push({...entry, retryable: false, reason: 'Định dạng không hỗ trợ hoặc quá 50 MB.'});
         continue;
       }
       try {
-        upload ||= await prepareAlbumUpload(storage, folder);
-        const path = await upload(file);
+        if (!uploads.has(group)) uploads.set(group,await prepareAlbumUpload(storage,root+'/'+group));
+        const path = await uploads.get(group)(file,mime);
         if (!path) {
           skipped.add(file);
           continue;
         }
         uploaded.push(path);
         const item = document.createElement('li');
-        item.textContent = file.name;
-        list.append(item);
-        list.hidden = false;
+        const view = document.createElement('button');
+        view.type = 'button';
+        view.textContent = file.name;
+        view.onclick = () => openStoredPropertyFile(storage,path,{name:file.name});
+        item.append(view);
+        lists[group].append(item);
+        lists[group].hidden = false;
       } catch (error) {
-        failures.push({file, retryable: true, reason: error.message || 'Tải lên thất bại.'});
+        failures.push({...entry, retryable: true, reason: error.message || 'Tải lên thất bại.'});
       }
     }
     uploading = false;
     showResult();
   }
 
-  picked.onchange = () => {
-    const files = Array.from(picked.files);
-    picked.value = '';
-    if (files.length) return uploadFiles([...failures.map(entry => entry.file), ...files]);
+  for (const [group,input] of Object.entries(pickers)) input.onchange = () => {
+    const files = Array.from(input.files,file=>({file,group}));
+    input.value = '';
+    if (files.length) return uploadFiles([...failures.filter(entry=>entry.retryable), ...files],
+      failures.filter(entry=>!entry.retryable));
   };
-  retry.onclick = () => uploadFiles(failures.filter(entry => entry.retryable).map(entry => entry.file),
-    failures.filter(entry => !entry.retryable));
-  skip.onclick = () => {failures = []; showResult();};
+  for(const [i,group] of ['marketing','private'].entries()){
+    retries[i].onclick = () => uploadFiles(failures.filter(entry=>entry.group===group&&entry.retryable),
+      failures.filter(entry=>entry.group!==group||!entry.retryable));
+    skips[i].onclick = () => {
+      lastGroup=group;
+      failures=failures.filter(entry=>entry.group!==group);
+      showResult();
+    };
+  }
   const cancel = event => {if (uploading || saving) event.preventDefault();};
   dlg.addEventListener('cancel', cancel);
   dlg.addEventListener('close', async () => {
@@ -737,7 +790,7 @@ function setupInlinePropertyMedia(id) {
       const {error} = await storage.remove(uploaded);
       if (error) throw error;
     } catch {
-      alert('Chưa dọn được ảnh tải lên của phiên chỉnh sửa đã hủy.');
+      alert('Chưa dọn được tệp tải lên của phiên chỉnh sửa đã hủy.');
     }
   }, {once: true});
 
@@ -907,8 +960,8 @@ function propertyCard(property, index, duplicates, inDescription = false) {
   const type = propertyType(property.type) || property.type || 'Chưa phân loại';
   const ward = savedLocation(property).ward || property.ward || '—';
   const thumb = '<button type="button" class="media-thumb" data-media-id="'+esc(property.id)+'" '+
-    (inDescription ? 'id="description-cover"' : 'onclick="openPropertyMedia('+index+')"')+
-    ' aria-label="'+(inDescription ? 'Tới ảnh và video' : 'Mở album BĐS')+'">Chưa có ảnh</button>';
+    (inDescription ? 'id="description-cover"' : 'onclick="openPropertyCover('+index+')"')+
+    ' aria-label="'+'Mở ảnh đại diện'+'">Chưa có ảnh</button>';
   return '<div class="inventory-product-card"><div class="inventory-product-cover">'+thumb+
     inventoryCodeCell(property.propertyCode,duplicates)+'</div><div class="inventory-product-info"><strong class="inventory-product-price">'+esc(price)+'</strong>'+
     '<span>Loại SP <b>'+esc(type)+'</b></span><span>Xã/Phường <b>'+esc(ward)+'</b></span>'+
@@ -1051,6 +1104,7 @@ function viewPropertyDescription(index) {
     disclosure('Điểm trừ',drawbacks?'<p class="property-description">'+esc(drawbacks)+'</p>':'')+
     disclosure('Liên hệ nội bộ',compactPropertyFactList(contact))+
     disclosure('Bài viết mô tả',article?'<p class="property-description">'+esc(article)+'</p>':'')+
+    '<details id="description-documents"><summary>Giấy tờ nội bộ</summary><div></div></details>'+
     '<details id="description-album"><summary>Ảnh / Video</summary><div class="toolbar"><button type="button" id="desc-open-album">Mở thư mục ảnh / video</button></div><div id="property-album-preview" class="property-detail-media"></div></details>'+
     '<div class="toolbar property-detail-actions"><button type="button" id="desc-info">Sửa</button>'+
     '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-delete" class="delete-property">Xóa BĐS</button>'+
@@ -1063,16 +1117,22 @@ function viewPropertyDescription(index) {
     if (busy || !user) return;
     switchPropertyDialog(dialog, () => confirmPropertyDeletion(property.id));
   };
+  const papers = $('description-documents');
+  papers.ontoggle = () => {
+    if (!papers.open) return;
+    papers.ontoggle = null;
+    previewInternalDocuments(property,papers.querySelector('div'));
+  };
   const album = $('description-album');
   album.ontoggle = () => {
     if (!album.open) return;
     album.ontoggle = null;
     previewPropertyAlbum(property, () => true, true);
   };
-  $('description-cover').onclick = () => {
+  $('description-cover').onclick = () => openPropertyCover(index, () => {
     album.open = true;
     album.scrollIntoView({block:'nearest'});
-  };
+  });
   dialog.showModal();
   loadOneThumb($('description-cover'),user.id);
 }
@@ -1181,6 +1241,175 @@ function inventoryCommission(p) {
 }
 
 const mediaBucket = 'property-media';
+async function readDocxPreview(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const view = new DataView(bytes.buffer);
+  const limit = 3 * 1024 * 1024;
+  let footer = bytes.length - 22;
+  const earliest = Math.max(0,footer-65535);
+  while (footer >= earliest && view.getUint32(footer,true) !== 0x06054b50) footer--;
+  if (footer < earliest) throw Error('Tệp Word không hợp lệ.');
+  let offset = view.getUint32(footer+16,true);
+  const entries = view.getUint16(footer+10,true);
+  const decoder = new TextDecoder();
+  for (let i=0;i<entries;i++) {
+    if (offset+46>bytes.length || view.getUint32(offset,true)!==0x02014b50) throw Error('Tệp Word không hợp lệ.');
+    const nameLength = view.getUint16(offset+28,true);
+    const next = offset+46+nameLength+view.getUint16(offset+30,true)+view.getUint16(offset+32,true);
+    const name = decoder.decode(bytes.subarray(offset+46,offset+46+nameLength));
+    if (name==='word/document.xml') {
+      const method = view.getUint16(offset+10,true);
+      const size = view.getUint32(offset+20,true);
+      const plain = view.getUint32(offset+24,true);
+      const local = view.getUint32(offset+42,true);
+      if (plain>limit || local+30>bytes.length || view.getUint32(local,true)!==0x04034b50) throw Error('Nội dung Word vượt giới hạn xem trước.');
+      const start = local+30+view.getUint16(local+26,true)+view.getUint16(local+28,true);
+      if (start+size>bytes.length) throw Error('Tệp Word không hợp lệ.');
+      const part = bytes.subarray(start,start+size);
+      let content;
+      if (method===0) {
+        if (part.length>limit) throw Error('Nội dung Word quá lớn.');
+        content=decoder.decode(part);
+      } else if (method===8) {
+        const reader = new Blob([part]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+        let count=0;
+        const chunks=[];
+        try {
+          for (;;) {
+            const {done,value}=await reader.read();
+            if(done)break;
+            count+=value.length;
+            if(count>limit)throw Error('Nội dung Word quá lớn.');
+            chunks.push(value);
+          }
+        } finally {
+          await reader.cancel().catch(()=>{});
+        }
+        content = await new Blob(chunks).text();
+      } else throw Error('Tệp Word dùng kiểu nén không hỗ trợ xem trước.');
+      const xml = new DOMParser().parseFromString(content,'application/xml');
+      if(xml.querySelector('parsererror'))throw Error('Không đọc được nội dung Word.');
+      const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      const paragraphs = [...xml.getElementsByTagNameNS(word,'p')].slice(0,250);
+      return paragraphs.map(p=>[...p.getElementsByTagNameNS(word,'t')].map(t=>t.textContent).join('')).join('\n').trim();
+    }
+    offset=next;
+  }
+  throw Error('Tệp Word không có nội dung để xem trước.');
+}
+
+function documentTextPreview(value) {
+  const pre = document.createElement('pre');
+  pre.className = 'property-document-text';
+  pre.textContent = String(value ?? '').slice(0,24000) || 'Không có văn bản để xem trước.';
+  return pre;
+}
+
+async function openStoredPropertyFile(storage,path,file) {
+  const name=propertyStoredFileName(file.name), kind=propertyStoredPreviewKind(file);
+  const viewer=document.createElement('dialog');
+  viewer.className='property-file-viewer';
+  viewer.innerHTML='<div class="property-file-header"><h2></h2><div class="toolbar"><button type="button" data-file-download disabled>Tải tệp</button>'+
+    '<button type="button" data-file-close autofocus>Đóng</button></div></div><div data-file-body></div><p class="muted" data-file-status role="status">Đang tải tệp…</p>';
+  const body=viewer.querySelector('[data-file-body]'), status=viewer.querySelector('[data-file-status]');
+  const download=viewer.querySelector('[data-file-download]');
+  viewer.querySelector('h2').textContent=name;
+  viewer.querySelector('[data-file-close]').onclick=()=>viewer.close();
+  let objectUrl='';
+  viewer.addEventListener('close',()=>{
+    if(objectUrl)URL.revokeObjectURL(objectUrl);
+    viewer.remove();
+  },{once:true});
+  document.body.append(viewer);
+  viewer.showModal();
+  try {
+    const {data,error}=await storage.download(path);
+    if (error || !data) throw Error(error?.message || 'Không tải được tệp.');
+    if (!viewer.open) return;
+    download.disabled=false;
+    download.onclick=()=>downloadFile([data],data.type||'application/octet-stream',name);
+    status.textContent='';
+    if (kind==='image'||kind==='video'||kind==='pdf') {
+      if (kind==='pdf' && !(await data.slice(0,5).text()).startsWith('%PDF-')) throw Error('Tệp PDF không hợp lệ.');
+      if (!viewer.open) return;
+      const element=document.createElement(kind==='image'?'img':kind==='video'?'video':'iframe');
+      if(kind==='image')element.alt=name;
+      if(kind==='video'){element.controls=true;element.playsInline=true;}
+      if(kind==='pdf'){
+        element.title=name;
+        element.setAttribute('sandbox','');
+        status.textContent='Nếu PDF không hiện, bấm Tải tệp để mở trên thiết bị.';
+      }else element.onerror=()=>{status.textContent='Thiết bị chưa xem được định dạng này. Bạn có thể tải tệp.';};
+      objectUrl=URL.createObjectURL(kind==='pdf'?new Blob([data],{type:'application/pdf'}):data);
+      element.src=objectUrl;
+      body.replaceChildren(element);
+    } else if (kind==='docx' && data.size<=8*1024*1024) {
+      const text=await readDocxPreview(data);
+      if(viewer.open){body.replaceChildren(documentTextPreview(text));status.textContent='Xem trước văn bản Word.';}
+    } else if (kind==='xlsx' && data.size<=8*1024*1024) {
+      const rows=await readXlsxRows(data);
+      if (!viewer.open) return;
+      const table=document.createElement('table');
+      const tbody=table.createTBody();
+      for(const row of rows.slice(0,60)){
+        const tr=tbody.insertRow();
+        for(const cell of row.slice(0,20))tr.insertCell().textContent=cell??'';
+      }
+      body.replaceChildren(table);
+      status.textContent='Xem trước trang tính đầu tiên, tối đa 60 dòng và 20 cột.';
+    } else if(kind==='txt'||kind==='csv'){
+      const text=await data.slice(0,96000).text();
+      if(viewer.open)body.replaceChildren(documentTextPreview(text));
+    } else {
+      status.textContent='Bấm Tải tệp để mở bằng ứng dụng trên thiết bị.';
+    }
+  } catch(error) {
+    if(viewer.open)status.textContent=error.message||'Chưa xem được tệp này.';
+  }
+}
+
+async function previewInternalDocuments(property,box) {
+  if(!box||!property)return;
+  const account=user.id, storage=client.storage.from(mediaBucket);
+  const folder=account+'/'+property.id+'/private';
+  box.textContent='Đang tải giấy tờ nội bộ…';
+  try {
+    const files=await listAlbumFiles(storage,folder);
+    if(!box.isConnected||user?.id!==account)return;
+    box.replaceChildren();
+    if(!files.length){box.textContent='Chưa có giấy tờ nội bộ.';return;}
+    const list=document.createElement('ul');
+    for(const file of files){
+      const row=document.createElement('li'), button=document.createElement('button');
+      button.type='button';
+      button.textContent=propertyStoredFileName(file.name);
+      button.onclick=()=>openStoredPropertyFile(storage,folder+'/'+file.name,file);
+      row.append(button);list.append(row);
+    }
+    box.append(list);
+  } catch(error) {
+    if(box.isConnected)box.textContent='Chưa tải được giấy tờ nội bộ: '+error.message;
+  }
+}
+
+async function openPropertyCover(index, noCover = () => openPropertyMedia(index)) {
+  if (!user || busy) return;
+  const property=db.properties[index];
+  if (!property || !/^[a-zA-Z0-9_-]+$/.test(property.id)) return;
+  const account=user.id, storage=client.storage.from(mediaBucket);
+  const folder=account+'/'+property.id+'/marketing';
+  try {
+    const files=await listAlbumFiles(storage,folder);
+    if(user?.id!==account)return;
+    const images=files.filter(file=>propertyStoredPreviewKind(file)==='image');
+    const cover=images.find(file=>file.name===property.coverImage)||images[0];
+    if(cover)openStoredPropertyFile(storage,folder+'/'+cover.name,cover);
+    else noCover();
+  } catch {
+    if(user?.id===account)noCover();
+  }
+}
+
 async function openPropertyMedia(index) {
   if (!user || busy) return;
   const p = db.properties[index];
@@ -1189,7 +1418,7 @@ async function openPropertyMedia(index) {
   const root = account + '/' + p.id;
   const dlg = $('dlg');
   dlg.classList.add('album-dialog');dlg.addEventListener('close',()=>dlg.classList.remove('album-dialog'),{once:true});
-  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><fieldset class="album-upload"><legend>Tải ảnh / video lên</legend><div class="album-upload-fields"><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label></div><button class="primary" id="media-upload">Tải lên</button></fieldset><div class="toolbar"><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
+  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><fieldset class="album-upload"><legend>Tải ảnh / video lên</legend><div class="album-upload-fields"><label><span id="media-file-label">Chọn ảnh hoặc video</span><input id="media-files" type="file" accept="image/*,video/*" multiple></label><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label></div><button class="primary" id="media-upload">Tải lên</button></fieldset><div class="toolbar"><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
   let working = false;
@@ -1199,6 +1428,12 @@ async function openPropertyMedia(index) {
   dlg.addEventListener('cancel',cancel);
   dlg.addEventListener('close',()=>dlg.removeEventListener('cancel',cancel),{once:true});
   close.onclick=()=>dlg.close();
+  kind.onchange=()=>{
+    files.value='';
+    const internal=kind.value==='private';
+    files.accept=internal?internalDocumentAccept:marketingMediaAccept;
+    $('media-file-label').textContent=internal?'Chọn tài liệu':'Chọn ảnh hoặc video';
+  };
   async function refresh() {
     list.replaceChildren();
     for(const group of ['marketing','private']) {
@@ -1210,14 +1445,31 @@ async function openPropertyMedia(index) {
         for(const f of data||[]){
           if(!f.id)continue;
           const path=root+'/'+group+'/'+f.name;
-          const row=document.createElement('div');row.className='album-card';count++;if(group==='marketing'){if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.className='album-image';img.style.cursor='zoom-in';img.onclick=()=>view.click();row.append(img);storage.createSignedUrl(path,600).then(({data})=>{if(img.isConnected&&data?.signedUrl)img.src=data.signedUrl;else if(img.isConnected)img.alt='Không tải được ảnh'}).catch(()=>{})}}
-          if(group==='marketing'&&(/^video\//.test(f.metadata?.mimetype||'')||/\.(mp4|mov|webm|m4v)$/i.test(f.name))){const video=document.createElement('video');video.className='album-image';video.controls=true;video.preload='none';video.playsInline=true;row.append(video);storage.createSignedUrl(path,600).then(({data})=>{if(video.isConnected&&data?.signedUrl)video.src=data.signedUrl}).catch(()=>{})}const name=document.createElement('span');name.className='album-name';name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');row.append(name);
-          const view=document.createElement('button');view.textContent='Xem / tải';view.onclick=async()=>{
-            const w=window.open('about:blank','_blank');if(w)w.opener=null;
-            const {data,error}=await storage.createSignedUrl(path,120);
-            if(error||!data?.signedUrl){if(w)w.close();alert(error?.message||'Không mở được tệp');return;}
-            if(w)w.location.href=data.signedUrl;else location.href=data.signedUrl;
-          };const actions=document.createElement('div');actions.className='album-actions';actions.append(view);row.append(actions);if(group==='marketing'&&(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name))){const cover=document.createElement('button');cover.textContent=p.coverImage===f.name?'✓ Ảnh đại diện':'Chọn đại diện';cover.onclick=async()=>{if(working||busy)return;lock(true);try{p.coverImage=f.name;await save();if(db.properties.find(x=>x.id===p.id)?.coverImage!==f.name){status.textContent='Chưa lưu được ảnh đại diện.';return}await refresh();status.textContent='Đã lưu ảnh đại diện.'}finally{lock(false)}};actions.append(cover)}
+          const row=document.createElement('div');
+          row.className='album-card';
+          count++;
+          const preview=propertyStoredPreviewKind(f);
+          const name=document.createElement('span');
+          name.className='album-name';name.textContent=propertyStoredFileName(f.name);
+          const view=document.createElement('button');
+          view.type='button';view.textContent='Mở tệp';view.onclick=()=>openStoredPropertyFile(storage,path,f);
+          if(preview==='image'||(group==='marketing'&&preview==='video')){
+            const visual=document.createElement(preview==='image'?'img':'video');
+            visual.className='album-image';
+            if(preview==='image'){
+              visual.alt=name.textContent;visual.loading='lazy';
+              const cover=document.createElement('button');
+              cover.type='button';cover.className='album-image-open';cover.setAttribute('aria-label','Mở ảnh '+name.textContent);
+              cover.onclick=view.onclick;cover.append(visual);row.append(cover);
+            }else{
+              visual.controls=true;visual.preload='none';visual.playsInline=true;row.append(visual);
+            }
+            storage.createSignedUrl(path,600).then(({data})=>{if(visual.isConnected&&data?.signedUrl)visual.src=data.signedUrl;}).catch(()=>{});
+          }
+          row.append(name);
+          const actions=document.createElement('div');
+          actions.className='album-actions';actions.append(view);row.append(actions);
+          if(group==='marketing'&&(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name))){const cover=document.createElement('button');cover.textContent=p.coverImage===f.name?'✓ Ảnh đại diện':'Chọn đại diện';cover.onclick=async()=>{if(working||busy)return;lock(true);try{p.coverImage=f.name;await save();if(db.properties.find(x=>x.id===p.id)?.coverImage!==f.name){status.textContent='Chưa lưu được ảnh đại diện.';return}await refresh();status.textContent='Đã lưu ảnh đại diện.'}finally{lock(false)}};actions.append(cover)}
           const del=document.createElement('button');del.textContent='Xóa';del.onclick=async()=>{
             if(working||!confirm('Xóa tệp này khỏi kho trực tuyến?'))return;
             lock(true);try{const {error}=await storage.remove([path]);if(error)throw error;if(group==='marketing'&&p.coverImage===f.name){delete p.coverImage;await save()}await refresh();status.textContent='Đã xóa tệp.';}catch(e){status.textContent=e.message;}finally{lock(false);}
@@ -1283,7 +1535,8 @@ async function openPropertyMedia(index) {
     let uploadMarketing;
     try {
       for (const file of Array.from(files.files)) {
-        if (!supportedPropertyMedia.test(file.type) || file.size > propertyMediaLimit) {
+        const mime=propertyUploadMime(file,kind.value);
+        if (!mime || file.size > propertyMediaLimit) {
           errors.push(file.name + ': định dạng không hỗ trợ hoặc quá 50 MB');
           continue;
         }
@@ -1295,7 +1548,7 @@ async function openPropertyMedia(index) {
             else skipped++;
           } else {
             const name = crypto.randomUUID() + '__' + file.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
-            const {error} = await storage.upload(folder + '/' + name, file, {contentType: file.type, upsert: false});
+            const {error} = await storage.upload(folder + '/' + name, file, {contentType: mime, upsert: false});
             if (error) throw error;
             added++;
           }
@@ -1500,9 +1753,15 @@ async function previewPropertyAlbum(p, canLeave = () => true, readOnly = false){
  const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!canLeave()||!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;switchPropertyDialog($('dlg'),()=>openPropertyMedia(db.properties.findIndex(x=>x.id===p.id)))};box.append(open);
  }
  const status=document.createElement('span');status.style.gridColumn='1/-1';status.textContent='Đang tải album...';box.append(status);
- try{let offset=0,count=0;while(box.isConnected&&user?.id===account){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!box.isConnected||user?.id!==account)return;for(const f of data||[]){if(!f.id)continue;count++;const item=document.createElement('div');item.style.cssText='min-width:0;overflow:hidden';const name=document.createElement('small');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');name.style.overflowWrap='anywhere';if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:85px;object-fit:cover;border-radius:8px';item.append(img);const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(box.isConnected&&user?.id===account&&signed.data?.signedUrl)img.src=signed.data.signedUrl}else if(readOnly && /^(video\/)/.test(f.metadata?.mimetype||'')){
-  const video=document.createElement('a');video.textContent='▶ Xem video';video.target='_blank';video.rel='noopener noreferrer';
+ try{let offset=0,count=0;while(box.isConnected&&user?.id===account){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!box.isConnected||user?.id!==account)return;for(const f of data||[]){if(!f.id)continue;count++;const item=document.createElement('div');item.style.cssText='min-width:0;overflow:hidden';const name=document.createElement('small');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');name.style.overflowWrap='anywhere';if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';
+  img.style.cssText='width:100%;height:85px;object-fit:cover;border-radius:8px';
+  const trigger=document.createElement('button');trigger.type='button';trigger.className='album-image-open';
+  trigger.setAttribute('aria-label','Mở ảnh '+name.textContent);
+  trigger.onclick=()=>openStoredPropertyFile(storage,root+'/'+f.name,f);
+  trigger.append(img);item.append(trigger);
   const signed=await storage.createSignedUrl(root+'/'+f.name,600);
-  if(box.isConnected&&user?.id===account&&signed.data?.signedUrl){video.href=signed.data.signedUrl;item.append(video);}
- }else{const v=document.createElement('div');v.textContent='Video / tệp';item.append(v)}item.append(name);box.append(item)}if(!data||data.length<100)break;offset+=100}status.textContent=count?count+' tệp trong album thực tế':'Chưa có ảnh / video trong thư mục.'}catch(e){status.textContent='Không đọc được thư mục: '+e.message}
+  if(box.isConnected&&user?.id===account&&signed.data?.signedUrl)img.src=signed.data.signedUrl;}else if(propertyStoredPreviewKind(f)==='video'){
+  const video=document.createElement('button');video.type='button';video.textContent='▶ Xem video';
+  video.onclick=()=>openStoredPropertyFile(storage,root+'/'+f.name,f);item.append(video);
+ }else{const v=document.createElement('div');v.textContent='Tệp';item.append(v)}item.append(name);box.append(item)}if(!data||data.length<100)break;offset+=100}status.textContent=count?count+' tệp trong album thực tế':'Chưa có ảnh / video trong thư mục.'}catch(e){status.textContent='Không đọc được thư mục: '+e.message}
 }
