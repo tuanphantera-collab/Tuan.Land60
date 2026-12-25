@@ -11,7 +11,7 @@ const propertyLocationFields = [['province', 'Tỉnh / thành phố'], ['ward', 
 const propertyRoomFields = [['bedrooms', 'Phòng ngủ'], ['bathrooms', 'WC']];
 const propertyLayoutChoices = [
   ['hasCarYard', 'Sân xe hơi'], ['hasMotorbikeYard', 'Sân xe máy'],
-  ['hasLivingRoom', 'Phòng khách'], ['hasRoofTerrace', 'Sân thượng'],
+  ['hasRoofTerrace', 'Sân thượng'],
 ];
 
 const propertySections = [
@@ -46,11 +46,11 @@ const propertySections = [
   ]],
   ['Giá bán', [
     ['priceVnd', 'Giá bán (VNĐ)', 'number'],
-    ['negotiable', 'Thương lượng', propertyYesNo], ['bankSupport', 'Hỗ trợ vay ngân hàng', propertyYesNo],
+    ['bankSupport', 'Hỗ trợ vay ngân hàng', propertyYesNo],
   ]],
   ['Chi tiết dùng để đăng tin', [
-    ['publicLocation', 'Mô tả vị trí', 'textarea'], ['publicAmenities', 'Tiện ích và kết nối giao thông', 'textarea'],
-    ['sellingPoints', 'Điểm đặc biệt cần lưu ý', 'textarea'],
+    ['publicAmenities', 'Vị trí - Tiện ích', 'textarea'],
+    ['sellingPoints', 'Điểm đặc biệt cần lưu ý', 'textarea'], ['drawbacks', 'Điểm trừ', 'textarea'],
   ]],
   ['Bài viết mô tả', [
     ['listingContent', 'Bài viết mô tả', 'textarea'],
@@ -221,10 +221,12 @@ function editProp(id, imported=null, review='') {
   values.listingContent = imported?.listingContent ?? property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
-    const contact = title === 'Người gửi và liên hệ nội bộ' ? ownerContactActions() : '';
+    const contact = title === 'Người gửi và liên hệ nội bộ' ? senderDirectoryPanel() : '';
+    const inputs = fields.map(spec => propertyField(values, spec)).join('');
+    const fieldLayout = title === 'Địa chỉ' ? '<div class="property-street-row">'+inputs+'</div>' : inputs;
     const draftActions = !propertyAiWritingPaused && title === 'Bài viết mô tả' ? '<div class="property-writing-actions"><button type="button" id="property-write-gpt">Viết bằng ChatGPT</button><p id="property-write-status" role="status"></p></div>' : '';
-    const section = `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}${draftActions}</fieldset>`;
-    return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Mô tả vị trí, tiện ích và điểm cần lưu ý</summary>' + section + '</details>' : section;
+    const section = `<fieldset class="property-fields"><legend>${title}</legend>${address}${fieldLayout}${contact}${draftActions}</fieldset>`;
+    return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí - Tiện ích, điểm cần lưu ý và điểm trừ</summary>' + section + '</details>' : section;
   }).join('');
   const editorId = property?.id || uid();
   let media;
@@ -247,6 +249,7 @@ function editProp(id, imported=null, review='') {
     const stored = db.properties.find(item => item.id === editorId);
     if (property && !stored) {alert('Không tìm thấy BĐS để lưu.'); return false;}
     propertyEditorData(values);
+    if (stored?.layoutOptions?.includes('hasLivingRoom')) values.layoutOptions.push('hasLivingRoom');
     if (!values.landUse && stored?.landUse && !propertyLandUseChoice(stored.landUse)) delete values.landUse;
     if (!values.roadAccess && stored?.roadAccess && !propertyRoadAccess.includes(stored.roadAccess)) delete values.roadAccess;
     if (!values.roadConnection && stored?.roadConnection && !['Thông', 'Cụt'].includes(String(stored.roadConnection).replace(/^Đường /i, ''))) delete values.roadConnection;
@@ -329,8 +332,8 @@ function buildPropertySocialDraft(property, includeContact = true) {
   const label = (name, value) => clean(value) ? name + ': ' + clean(value) : '';
   const addressParts = uniquePropertyText([property.neighborhood, property.street, property.ward, property.province]);
   const location = addressParts.join(', ');
-  const extraFields = [['Mô tả vị trí', property.publicLocation], ['Tiện ích và kết nối giao thông', property.publicAmenities],
-    ['Điểm đặc biệt cần lưu ý', property.sellingPoints]];
+  const extraFields = [['Vị trí - Tiện ích', property.publicAmenities],
+    ['Điểm đặc biệt cần lưu ý', property.sellingPoints], ['Điểm trừ', property.drawbacks]];
   const uniqueExtras = new Set(uniquePropertyText(extraFields.map(([, value]) => value), [...addressParts, location]));
   const price = propertyPriceVnd(property);
   const layout = propertyLayoutChoices.filter(([name]) => property.layoutOptions?.includes(name))
@@ -348,12 +351,12 @@ function buildPropertySocialDraft(property, includeContact = true) {
     label('Pháp lý', legalType(property.legal) || property.legal),
     label('Mục đích sử dụng', propertyLandUseChoice(property.landUse) || property.landUse),
     property.constructionCompletion === 'Có' ? 'Có hoàn công nhà.' : property.constructionCompletion === 'Không' ? 'Chưa hoàn công nhà.' : '',
-    price > 0 ? 'Giá bán: ' + formatVnd(price) + (property.negotiable === 'Có' ? ' (có thương lượng)' : property.negotiable === 'Không' ? ' (không thương lượng)' : '') : '',
+    price > 0 ? 'Giá bán: ' + formatVnd(price) : '',
     property.bankSupport === 'Có' ? 'Có hỗ trợ vay ngân hàng.' : property.bankSupport === 'Không' ? 'Không hỗ trợ vay ngân hàng.' : '',
   ].filter(Boolean);
   // Chỉ tạo khi có thông tin công khai ngoài tỉnh/thành mặc định.
   const hasDetails = facts.some(line => !line.startsWith('Vị trí:'));
-  if (!hasDetails && ![property.publicLocation, property.neighborhood, property.street, property.ward].some(clean)) return '';
+  if (!hasDetails && ![property.neighborhood, property.street, property.ward].some(clean)) return '';
   return [headline, facts.join('\n'), includeContact && 'Liên hệ: ' + publicPropertyContact].filter(Boolean).join('\n\n');
 }
 
@@ -843,34 +846,11 @@ function setupSenderDirectory(form, editorId) {
     auto = null;
     manualContact = Boolean(contact.value.trim());
   });
-  form.addEventListener('sendercontactselected', () => {
-    auto = null;
-    manualContact = true;
-    toggleSuggestions([]);
-    status.textContent = '';
-  });
 }
 
-function ownerContactActions() {
-  const directPicker = typeof navigator.contacts?.select === 'function';
-  const pickerAction = directPicker ? 'onclick="pickPhoneContact(this.form, \'owner\', \'contact\', true)"' : 'disabled';
-  return '<div style="grid-column:1 / -1">'
-    + '<div class="toolbar" data-sender-directory hidden aria-label="Gợi ý liên hệ"></div>'
-    + '<p class="muted" data-sender-directory-status aria-live="polite"></p>'
-    + '<div class="toolbar">'
-    + '<button type="button" data-sender-call-open aria-controls="sender-call-preview" aria-expanded="false" onclick="showSenderCallPreview(this.form)">Gọi nhanh</button>'
-    + '<button type="button" '+pickerAction+'>Chọn danh bạ điện thoại</button>'
-    + '<label>Tệp danh bạ (.vcf)<input type="file" accept=".vcf,text/vcard,text/x-vcard" onchange="readOwnerContactFile(this)"></label></div>'
-    + '<fieldset id="sender-call-preview" hidden><legend>Xác nhận số điện thoại</legend>'
-    + '<p role="status">Số sẽ mở trong trình gọi: <strong id="sender-call-number"></strong></p>'
-    + '<div class="toolbar"><button type="button" data-sender-call-cancel onclick="cancelSenderCall(this.form)">Hủy gọi</button>'
-    + '<button type="button" onclick="callSenderPhone(this.form)">Mở trình gọi</button></div></fieldset>'
-    + (directPicker ? '' : '<p class="muted">Bạn có thể mở bằng Chrome trên Android để chọn trực tiếp từ danh bạ.</p>')
-    + '<details><summary>Dán liên hệ từ Zalo</summary><label>Tên và số điện thoại từ Zalo'
-    + '<textarea rows="3" maxlength="500" data-zalo-contact placeholder="Dán tên và số điện thoại (nếu có), mỗi mục một dòng"></textarea></label>'
-    + '<button type="button" onclick="applyZaloOwnerContact(this.form)">Điền vào hồ sơ</button></details>'
-    + '<p><a href="iphone-contact.html" target="_blank" rel="noopener">Thiết lập Phím tắt iPhone</a></p>'
-    + '<p class="muted" data-owner-contact-status role="status"></p></div>';
+function senderDirectoryPanel() {
+  return '<div class="sender-directory-panel"><div class="toolbar" data-sender-directory hidden aria-label="Gợi ý liên hệ"></div>'+
+    '<p class="muted" data-sender-directory-status aria-live="polite"></p></div>';
 }
 
 function contactPhone(value) {
@@ -878,153 +858,15 @@ function contactPhone(value) {
   return /^\+?\d{3,15}$/.test(phone) ? phone : '';
 }
 
-function senderCallNumber(value) {
-  for (const entry of String(value ?? '').split(/\s+\/\s+|[,;\r\n]+/)) {
-    const candidate = entry.trim().replace(/^(?:sđt|sdt|số điện thoại|điện thoại|zalo)\s*[:：]?\s*/i, '');
-    const zaloPhone = candidate.match(/^(?:https?:\/\/)?(?:www\.)?zalo\.me\/((?:0|\+84)\d{8,10})(?:[/?#].*)?$/i);
-    const number = contactPhone(zaloPhone?.[1] || candidate);
-    if (number) return number;
-  }
-  return '';
-}
-
-function showSenderCallPreview(form) {
-  const number = senderCallNumber(form.elements.namedItem('contact')?.value);
-  const status = form.querySelector('[data-owner-contact-status]');
-  if (!number) {
-    cancelSenderCall(form);
-    status.textContent = 'Chưa có số điện thoại để gọi nhanh.';
-    return;
-  }
-  status.textContent = '';
-  form.querySelector('#sender-call-number').textContent = number;
-  form.querySelector('#sender-call-preview').hidden = false;
-  form.querySelector('[data-sender-call-open]').setAttribute('aria-expanded', 'true');
-  form.querySelector('[data-sender-call-cancel]').focus();
-}
-
-function cancelSenderCall(form) {
-  form.querySelector('#sender-call-preview').hidden = true;
-  form.querySelector('#sender-call-number').textContent = '';
-  const trigger = form.querySelector('[data-sender-call-open]');
-  trigger.setAttribute('aria-expanded', 'false');
-  trigger.focus();
-}
-
-function callSenderPhone(form) {
-  if (form.querySelector('#sender-call-preview').hidden) return;
-  const displayed = form.querySelector('#sender-call-number').textContent;
-  const number = senderCallNumber(form.elements.namedItem('contact')?.value);
-  if (!number || number !== displayed) {
-    showSenderCallPreview(form);
-    return;
-  }
-  cancelSenderCall(form);
-  location.href = 'tel:' + number;
-}
-
-function showOwnerContact(form, name, phone) {
-  if (!form.isConnected || !form.closest('dialog')?.open) return;
-  const status = form.querySelector('[data-owner-contact-status]');
-  name = String(name ?? '').replace(/\s+/g, ' ').trim();
-  phone = contactPhone(phone);
-  if (!name && !phone) {
-    status.textContent = 'Không tìm thấy tên hoặc số điện thoại trong thông tin đã chọn.';
-    return;
-  }
-  form.elements.namedItem('owner').value = name;
-  form.elements.namedItem('contact').value = phone;
-  form.dispatchEvent(new Event('sendercontactselected'));
-  status.textContent = name && phone ? 'Đã điền tên và số điện thoại.'
-    : name ? 'Đã điền tên. Liên hệ này chưa có số điện thoại được chia sẻ.'
-    : 'Đã điền số điện thoại. Bạn có thể bổ sung tên.';
-}
-
-async function pickPhoneContact(form, nameKey, phoneKey, ownerForm = false) {
+async function pickPhoneContact(form, nameKey, phoneKey) {
   try {
     const [contact] = await navigator.contacts.select(['name', 'tel'], {multiple: false});
     if (!contact || !form.isConnected) return;
-    if (ownerForm) {
-      showOwnerContact(form, contact.name?.find(value => value.trim()), contact.tel?.find(contactPhone));
-      return;
-    }
     if (contact.name?.[0]) form.elements.namedItem(nameKey).value = contact.name[0];
     if (contact.tel?.[0]) form.elements.namedItem(phoneKey).value = contact.tel[0];
   } catch (error) {
-    if (error.name === 'AbortError' || !form.isConnected) return;
-    if (ownerForm) form.querySelector('[data-owner-contact-status]').textContent = 'Chưa mở được danh bạ điện thoại. Bạn có thể chọn tệp .vcf hoặc dán liên hệ từ Zalo.';
-    else alert('Chưa mở được danh bạ. Bạn có thể nhập tên và số điện thoại.');
+    if (error.name !== 'AbortError' && form.isConnected) alert('Chưa mở được danh bạ. Bạn có thể nhập tên và số điện thoại.');
   }
-}
-
-function singleVCardContact(text) {
-  const cards = [...text.replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '').matchAll(/^BEGIN:VCARD[ \t]*\n([\s\S]*?)^END:VCARD[ \t]*$/gim)];
-  if (cards.length !== 1) throw Error('Chọn tệp .vcf chứa đúng một liên hệ.');
-  const fields = cards[0][1].split('\n');
-  const values = key => fields.flatMap(line => {
-    const separator = line.indexOf(':');
-    if (separator < 0 || line.slice(0, separator).split(';')[0].split('.').pop().toUpperCase() !== key) return [];
-    const value = line.slice(separator + 1);
-    if (!/;ENCODING=QUOTED-PRINTABLE(?:;|$)/i.test(line.slice(0, separator))) return [value];
-    const bytes = [];
-    for (const segment of value.match(/=[0-9a-f]{2}|[^]/gi) || []) {
-      if (segment.length === 3 && segment[0] === '=') bytes.push(parseInt(segment.slice(1), 16));
-      else bytes.push(...new TextEncoder().encode(segment));
-    }
-    return [new TextDecoder().decode(Uint8Array.from(bytes))];
-  });
-  const unescape = value => value.replace(/\\([nN,;\\])/g, (_, escaped) => /n/i.test(escaped) ? ' ' : escaped);
-  let name = values('FN')[0];
-  if (!name) {
-    const parts = [...(values('N')[0] || '').matchAll(/((?:\\.|[^;\\])*)(?:;|$)/g)].map(match => match[1]);
-    const [family, given, middle, prefix, suffix] = parts;
-    name = [prefix, given, middle, family, suffix].filter(Boolean).join(' ');
-  }
-  return {name: unescape(name), phone: values('TEL').map(value => contactPhone(unescape(value))).find(Boolean) || ''};
-}
-
-async function readOwnerContactFile(input) {
-  const form = input.form;
-  const file = input.files[0];
-  input.value = '';
-  if (!file) return;
-  const status = form.querySelector('[data-owner-contact-status]');
-  try {
-    if (file.size > 128 * 1024) throw Error('Tệp liên hệ quá lớn. Chọn một liên hệ rồi xuất riêng tệp .vcf.');
-    const {name, phone} = singleVCardContact(await file.text());
-    showOwnerContact(form, name, phone);
-  } catch (error) {
-    if (form.isConnected) status.textContent = error.message;
-  }
-}
-
-function zaloContactFromText(text) {
-  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const nameLabel = /^(?:họ\s*(?:và\s*)?tên(?:\s*zalo)?|tên(?:\s*zalo)?|zalo\s*name)\s*[:：-]\s*/i;
-  const phoneLabel = /^(?:sđt|sdt|số\s*(?:điện\s*thoại|đt)|điện\s*thoại|phone|tel)\s*[:：]?\s*/i;
-  let name = '', phone = '';
-  for (const line of lines) {
-    if (nameLabel.test(line)) {
-      name = line.replace(nameLabel, '').trim();
-      continue;
-    }
-    const number = contactPhone(line.replace(phoneLabel, ''));
-    if (number) {
-      phone ||= number;
-      continue;
-    }
-    if (phoneLabel.test(line)) continue;
-    const link = line.match(/^(?:https?:\/\/)?(?:www\.)?zalo\.me\/((?:0|\+84)\d{8,10})(?:[/?#].*)?$/i);
-    if (link) phone ||= contactPhone(link[1]);
-    else if (!/^(?:https?:\/\/|zalo\.me\/|www\.)/i.test(line) && /[\p{L}]/u.test(line)) name ||= line;
-  }
-  return {name, phone};
-}
-
-function applyZaloOwnerContact(form) {
-  const text = form.querySelector('[data-zalo-contact]').value;
-  const {name, phone} = zaloContactFromText(text);
-  showOwnerContact(form, name, phone);
 }
 
 function normalizeInventoryNeighborhood(value) {
@@ -1095,7 +937,7 @@ function propertyDescriptionSections(property, allFields = false) {
   }
   const address = [values.neighborhood, values.street, values.ward, values.province];
   const known = new Set([...address, uniquePropertyText(address).join(', ')].map(propertyTextKey));
-  for (const key of ['publicLocation', 'publicAmenities', 'sellingPoints']) {
+  for (const key of ['publicAmenities', 'sellingPoints', 'drawbacks']) {
     const normalized = propertyTextKey(values[key]);
     if (known.has(normalized)) values[key] = '';
     else known.add(normalized);
@@ -1137,13 +979,12 @@ function compactPropertyFacts(property) {
       ['Pháp lý', uniquePropertyText([fields.get('legal'),fields.get('landUse')]).join(' · ')],
       ['Hoàn công', fields.get('constructionCompletion')],
       ['Giao dịch', fields.get('status')],
-      ['Thương lượng', fields.get('negotiable')],
       ['Hỗ trợ vay', fields.get('bankSupport')],
     ]],
   ];
   const more = [
-    ['Vị trí', fields.get('publicLocation')], ['Tiện ích và kết nối', fields.get('publicAmenities')],
-    ['Điểm cần lưu ý', fields.get('sellingPoints')],
+    ['Vị trí - Tiện ích', fields.get('publicAmenities')],
+    ['Điểm cần lưu ý', fields.get('sellingPoints')], ['Điểm trừ', fields.get('drawbacks')],
   ];
   const contact = [
     ['Người gửi', uniquePropertyText([fields.get('owner'),fields.get('senderRole')]).join(' · ')],
@@ -1173,15 +1014,16 @@ function viewPropertyDescription(index) {
   }).join('');
   const disclosure = (label, content) => content ? '<details><summary>'+esc(label)+'</summary>'+content+'</details>' : '';
   dialog.innerHTML = '<div class="property-detail compact-property-detail">'+
-    '<div class="property-detail-header"><h2>Mô tả chi tiết</h2><button type="button" id="desc-share" class="primary">Gởi nhanh cho khách</button></div>'+
+    '<div class="property-detail-header"><h2>Mô tả chi tiết</h2></div>'+
     propertyCard(property,index,duplicatePropertyCodeKeys(db.properties),true)+
     '<div class="property-fact-grid">'+summary+'</div>'+
-    disclosure('Vị trí và tiện ích',compactPropertyFactList(more))+
+    disclosure('Vị trí - Tiện ích và lưu ý',compactPropertyFactList(more))+
     disclosure('Liên hệ nội bộ',compactPropertyFactList(contact))+
     disclosure('Bài viết mô tả',article?'<p class="property-description">'+esc(article)+'</p>':'')+
     '<details id="description-album"><summary>Ảnh / Video</summary><div class="toolbar"><button type="button" id="desc-open-album">Mở thư mục ảnh / video</button></div><div id="property-album-preview" class="property-detail-media"></div></details>'+
     '<div class="toolbar property-detail-actions"><button type="button" id="desc-info">Sửa</button>'+
-    '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-delete" class="delete-property">Xóa BĐS</button></div></div>';
+    '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-delete" class="delete-property">Xóa BĐS</button>'+
+    '<button type="button" id="desc-share" class="primary">Chia sẻ</button></div></div>';
   $('desc-close').onclick = () => dialog.close();
   $('desc-share').onclick = () => switchPropertyDialog(dialog, () => sharePropertyAt(db.properties.findIndex(item => item.id === property.id), true));
   $('desc-open-album').onclick = () => switchPropertyDialog(dialog, () => openPropertyMedia(db.properties.findIndex(item => item.id === property.id)));
@@ -1215,8 +1057,8 @@ const customerPropertyKeys = new Set([
   'type', 'province', 'ward', 'neighborhood', 'street', 'landArea', 'width',
   'legal', 'landUse', 'constructionCompletion', 'structure', 'condition',
   'floorArea', 'layoutFeatures', 'bedrooms', 'bathrooms', 'furnishing', 'direction',
-  'roadAccess', 'roadWidth', 'roadConnection', 'priceVnd', 'negotiable',
-  'bankSupport', 'publicLocation', 'publicAmenities', 'sellingPoints', 'status',
+  'roadAccess', 'roadWidth', 'roadConnection', 'priceVnd',
+  'bankSupport', 'publicAmenities', 'sellingPoints', 'drawbacks', 'status',
 ]);
 
 function customerFields(property) {
@@ -1233,14 +1075,13 @@ function buildPropertyListingPost(fields, saleStatus, includeContact = true) {
   const part = (label, text) => text ? label+': '+text : '';
   const measure = (key, unit) => value(key) ? value(key)+' '+unit : '';
   const location = uniquePropertyText(['neighborhood','street','ward','province'].map(value));
-  const positionText = uniquePropertyText([value('publicLocation')], [...location, location.join(', ')]);
-  const extras = new Set(uniquePropertyText([value('publicAmenities'),value('sellingPoints')], [...location,location.join(', '),...positionText]));
+  const extras = new Set(uniquePropertyText([value('publicAmenities'),value('sellingPoints'),value('drawbacks')], [...location,location.join(', ')]));
   const takeExtra = key => extras.delete(value(key)) ? value(key) : '';
   const category = value('type');
   const headline = category ? (saleStatus === 'Đang bán' ? 'Bán ' : '')+category.toLocaleLowerCase('vi') : '';
   const work = uniquePropertyText(propertyLayoutChoices.map(([name]) => value(name))).join(', ');
   const facts = [
-    part('Vị trí', [...location,...positionText].join(' · ')),
+    part('Vị trí', location.join(' · ')),
     part('Diện tích đất', measure('landArea','m²')),
     part('Chiều ngang', measure('width','m')),
     part('Diện tích sàn', measure('floorArea','m²')),
@@ -1254,10 +1095,10 @@ function buildPropertyListingPost(fields, saleStatus, includeContact = true) {
     part('Đường trước nhà', uniquePropertyText([value('roadAccess'),measure('roadWidth','m'),value('roadConnection')]).join(' · ')),
     part('Pháp lý', uniquePropertyText([value('legal'),value('landUse')]).join(' · ')),
     part('Hoàn công nhà', value('constructionCompletion')),
-    part('Tiện ích và kết nối giao thông', takeExtra('publicAmenities')),
+    part('Vị trí - Tiện ích', takeExtra('publicAmenities')),
     part('Điểm mạnh đặc biệt', takeExtra('sellingPoints')),
+    part('Điểm trừ', takeExtra('drawbacks')),
     part('Giá bán', value('priceVnd')),
-    part('Thương lượng', value('negotiable')),
     part('Hỗ trợ vay ngân hàng', value('bankSupport')),
     part('Giao dịch', value('status')),
     ...fields.filter(({key}) => !publicShareField(key) && key !== 'listingContent').map(({label,value}) => part(label,value)),
@@ -1430,7 +1271,7 @@ async function sharePropertyAt(index, fromDescription = false){
     (!value?'<small class="muted"> · Chưa nhập</small>':'')+'</span></label>').join('')+'</div></section>').join('');
  const modeBar=fromDescription?'':'<div class="toolbar"><button type="button" id="share-mode-customer">Gởi khách</button>'+
   '<button type="button" id="share-mode-post">Đăng tin nhanh</button></div>';
- dlg.innerHTML='<div class="quick-property-share"><h2>'+(fromDescription?'Gởi nhanh cho khách':'Gởi khách/Đăng tin')+'</h2>'+modeBar+
+ dlg.innerHTML='<div class="quick-property-share"><h2>'+(fromDescription?'Chia sẻ':'Gởi khách/Đăng tin')+'</h2>'+modeBar+
   '<fieldset><legend>Chọn thông tin từ hồ sơ</legend><div class="toolbar">'+
   '<button type="button" id="share-fields-all">Chọn tất cả trường đã nhập</button><button type="button" id="share-fields-none">Bỏ chọn</button></div>'+
   '<div class="share-field-list">'+choices+'</div><p id="share-internal-status" class="muted" role="status" hidden></p></fieldset>'+
@@ -1485,7 +1326,7 @@ async function sharePropertyAt(index, fromDescription = false){
   }
   for(const group of groupsInDialog)group.hidden=!group.querySelector('[data-share-option]:not([hidden])');
   desc.value=current.text;
-  send.textContent=isPost?'Chia sẻ để đăng tin':'Gởi nhanh';
+  send.textContent=isPost?'Chia sẻ để đăng tin':fromDescription?'Chia sẻ':'Gởi nhanh';
   updateInternalNote();
   updateActions();
  };
