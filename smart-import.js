@@ -38,7 +38,7 @@ async function readXlsxRows(file){
  return rows;
 }
 async function importVdbsFile(){if(!user||busy)return;const f=$('vdbs-import').files[0];if(!f)return alert('Chọn file');if(f.size>10000000)return alert('File tối đa 10 MB');const unit=$('import-unit').value;try{let items=[];if(/\.txt$/i.test(f.name)){items=(await f.text()).split(/\r?\n/).map(x=>sourceURL(x,'Website BĐS')).filter(Boolean).map(url=>({source:'VDBS',url}))}else{const rows=/\.xlsx$/i.test(f.name)?await readXlsxRows(f):parseCSV((await f.text()).replace(/^\ufeff/,''));items=rows.slice(2).filter(a=>a&&String(a[8]||a[9]||'').trim()).map(a=>{const area=Number(a[5]),raw=Number(a[7]),price=raw*(unit==='Triệu/m²'?area*1e6:unit==='Triệu đồng'?1e6:unit==='Tỷ đồng'?1e9:1);return {source:'VDBS',name:String(a[8]||'').trim(),summary:String(a[9]||''),ward:String(a[3]||''),street:String(a[4]||''),area:area>0?area:'',floors:a[6]||'',priceVnd:Number.isSafeInteger(Math.round(price))&&price>0?Math.round(price):'',listingPhone:String(a[10]||''),listingPhotos:String(a[11]||''),length:a[12]||'',width:a[13]||''}})}if(!user||busy)return;const queue=importQueue().slice(),seen=new Set([...queue,...db.properties].map(p=>p.url||p.sourceUrl||[p.name,p.area,p.priceVnd].join('|')));let added=0;for(const p of items.slice(0,2000)){const k=p.url||[p.name,p.area,p.priceVnd].join('|');if(seen.has(k))continue;seen.add(k);queue.push(p);added++}if(!added)return alert('Không có dòng mới phù hợp.');db.importQueue=queue;save();alert('Đã đưa '+added+' nguồn vào hàng chờ.')}catch(e){alert('Không đọc được file: '+e.message)}}
-function reviewImport(i){if(!user||busy)return;const p=importQueue()[i];if(!p)return;modal('Duyệt dữ liệu nhập kho',field('name','Tên sản phẩm',p.name||'')+sel('type','Loại BĐS',propertyTypes,'')+field('province','Tỉnh / thành phố',dongNaiCity)+field('ward','Xã / phường',p.ward||'')+field('neighborhood','KDC',p.neighborhood||'')+propertyField(p,['propertyCode','Mã BĐS'])+field('area','Diện tích (m²)',p.area||'','number')+field('priceVnd','Giá chào (VNĐ)',p.priceVnd||'','number')+'<label>Mô tả<textarea name="summary" rows="5">'+esc(p.summary||'')+'</textarea></label><p class="muted">Hồ sơ nhập từ nguồn ngoài cần xác minh; không tự đăng tin.</p>',v=>{if(!v.name.trim()){alert('Nhập tên sản phẩm');return false}if(!normalizeLocation(v))return false;if(db.properties.some(x=>(p.url&&x.sourceUrl===p.url)||(lookupKey(x.name)===lookupKey(v.name)&&String(x.area||'')===String(v.area||'')))){alert('Nghi trùng với sản phẩm hiện có. Kiểm tra kho trước.');return false}const propertyCode = v.propertyCode.trim();
+function reviewImport(i){if(!user||busy)return;const p=importQueue()[i];if(!p)return;modal('Duyệt dữ liệu nhập kho',field('name','Tên sản phẩm',p.name||'')+sel('type','Loại BĐS',propertyTypes,'')+field('province','Tỉnh / thành phố',dongNaiCity)+field('ward','Xã / phường',p.ward||'')+field('neighborhood','KDC',p.neighborhood||'')+propertyField(p,['propertyCode','Mã BĐS'])+field('area','Diện tích (m²)',p.area||'','number')+field('priceVnd','Giá chào (VNĐ)',p.priceVnd||'','number')+'<label>Mô tả<textarea name="summary" rows="5">'+esc(p.summary||'')+'</textarea></label><p class="muted">Hồ sơ nhập từ nguồn ngoài cần xác minh; không tự đăng tin.</p>',v=>{if(!v.name.trim()){alert('Nhập tên sản phẩm');return false}if(!normalizeLocation(v))return false;if(db.properties.some(x=>(p.url&&x.sourceUrl===p.url)||(lookupKey(x.name)===lookupKey(v.name)&&String(x.area||'')===String(v.area||'')))){alert('Nghi trùng với sản phẩm hiện có. Kiểm tra kho trước.');return false}const propertyCode = propertyCodeText(v.propertyCode);
  v.neighborhood = v.neighborhood.trim();
  if (showDuplicateWarning(propertyCode)) {
    $('dlg').querySelector('[name="propertyCode"]').focus();
@@ -70,6 +70,7 @@ function inventoryExcelRecord(property) {
   const location = savedLocation(property);
   return {
     ...property,
+    propertyCode: propertyCodeText(property.propertyCode),
     province: location.province,
     ward: location.ward,
     type: propertyType(property.type) || property.type,
@@ -152,7 +153,7 @@ function parseInventoryExcel(rows, existing) {
           if (!Number.isFinite(value)) errors.push(label + ' phải là số không âm');
         }
       }
-      item[key] = value;
+      item[key] = key === 'propertyCode' ? propertyCodeText(value) : value;
     }
 
     item.province = item.province || dongNaiCity;
