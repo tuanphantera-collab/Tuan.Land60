@@ -1,3 +1,5 @@
+const propertyAiWritingPaused = true;
+
 const propertyStatusField = ['status', 'Giao dịch', ['Đang bán', 'Đã cọc', 'Đã bán', 'Ngừng bán']];
 
 const propertyStructures = ['Nhà cấp 4', 'Nhà gác lửng', 'Biệt thự', 'Nhà vườn', 'Nhà 1 trệt 1 lầu', 'Nhà 1 trệt 2 lầu', 'Nhà 1 trệt 3 lầu'];
@@ -220,7 +222,7 @@ function editProp(id, imported=null, review='') {
   const groups = propertySections.map(([title, fields]) => {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     const contact = title === 'Người gửi và liên hệ nội bộ' ? ownerContactActions() : '';
-    const draftActions = title === 'Bài viết mô tả' ? '<div class="property-writing-actions"><button type="button" id="property-write-gpt">Viết bằng ChatGPT</button><p id="property-write-status" role="status"></p></div>' : '';
+    const draftActions = !propertyAiWritingPaused && title === 'Bài viết mô tả' ? '<div class="property-writing-actions"><button type="button" id="property-write-gpt">Viết bằng ChatGPT</button><p id="property-write-status" role="status"></p></div>' : '';
     const section = `<fieldset class="property-fields"><legend>${title}</legend>${address}${fields.map(spec => propertyField(values, spec)).join('')}${contact}${draftActions}</fieldset>`;
     return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Mô tả vị trí, tiện ích và điểm cần lưu ý</summary>' + section + '</details>' : section;
   }).join('');
@@ -229,7 +231,6 @@ function editProp(id, imported=null, review='') {
   modal('Thông tin bất động sản', `<div class="property-editor-body">` + review + groups + `
     <fieldset>
       <legend>Ảnh/Video</legend>
-      <div id="property-album-preview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px"></div>
       <label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label>
       <p class="muted">Tối đa 50 MB/tệp.</p>
       <p id="inline-media-status" role="status"></p>
@@ -238,6 +239,7 @@ function editProp(id, imported=null, review='') {
         <button type="button" id="inline-media-retry" hidden>Thử tải lại</button>
         <button type="button" id="inline-media-skip" hidden>Bỏ tệp tải lỗi</button>
       </div>
+      <div id="property-album-preview" class="property-detail-media"></div>
     </fieldset>
     <fieldset><legend>Trạng thái</legend>${propertyField(values, propertyStatusField)}</fieldset>
     </div>`, values => {
@@ -291,7 +293,7 @@ function editProp(id, imported=null, review='') {
   const propertyCode = form.elements.namedItem('propertyCode');
   const showDuplicateWarning = setupPropertyCodeWarning(form, editorId);
   setupNeighborhoodSuggestions(form);
-  setupPropertyChatGPT(form);
+  if (!propertyAiWritingPaused) setupPropertyChatGPT(form);
   const dialog = $('dlg');
   const viewport = window.visualViewport;
   if (viewport) {
@@ -1165,21 +1167,24 @@ function viewPropertyDescription(index) {
   if (!property) return;
   const dialog = $('dlg');
   const {blocks,more,contact,article} = compactPropertyFacts(property);
-  const summary = blocks.map(([title,rows]) => {
+  const summary = blocks.map(([title,rows], index) => {
     const list = compactPropertyFactList(rows);
-    return list ? '<section><h3>'+esc(title)+'</h3>'+list+'</section>' : '';
+    return list ? '<section class="property-detail-facts property-detail-facts-'+index+'"><h3>'+esc(title)+'</h3>'+list+'</section>' : '';
   }).join('');
   const disclosure = (label, content) => content ? '<details><summary>'+esc(label)+'</summary>'+content+'</details>' : '';
-  dialog.innerHTML = '<div class="property-detail compact-property-detail"><h2>Mô tả chi tiết</h2>'+
+  dialog.innerHTML = '<div class="property-detail compact-property-detail">'+
+    '<div class="property-detail-header"><h2>Mô tả chi tiết</h2><button type="button" id="desc-share" class="primary">Gởi nhanh cho khách</button></div>'+
     propertyCard(property,index,duplicatePropertyCodeKeys(db.properties),true)+
     '<div class="property-fact-grid">'+summary+'</div>'+
     disclosure('Vị trí và tiện ích',compactPropertyFactList(more))+
     disclosure('Liên hệ nội bộ',compactPropertyFactList(contact))+
     disclosure('Bài viết mô tả',article?'<p class="property-description">'+esc(article)+'</p>':'')+
-    '<details id="description-album"><summary>Ảnh / Video</summary><div id="property-album-preview" class="property-detail-media"></div></details>'+
+    '<details id="description-album"><summary>Ảnh / Video</summary><div class="toolbar"><button type="button" id="desc-open-album">Mở thư mục ảnh / video</button></div><div id="property-album-preview" class="property-detail-media"></div></details>'+
     '<div class="toolbar property-detail-actions"><button type="button" id="desc-info">Sửa</button>'+
     '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-delete" class="delete-property">Xóa BĐS</button></div></div>';
   $('desc-close').onclick = () => dialog.close();
+  $('desc-share').onclick = () => switchPropertyDialog(dialog, () => sharePropertyAt(db.properties.findIndex(item => item.id === property.id), true));
+  $('desc-open-album').onclick = () => switchPropertyDialog(dialog, () => openPropertyMedia(db.properties.findIndex(item => item.id === property.id)));
   $('desc-info').onclick = () => switchPropertyDialog(dialog, () => editProp(property.id));
   $('desc-delete').onclick = async () => {
     const current = db.properties.findIndex(item => item.id === property.id);
@@ -1284,18 +1289,18 @@ async function openPropertyMedia(index) {
   const root = account + '/' + p.id;
   const dlg = $('dlg');
   dlg.classList.add('album-dialog');dlg.addEventListener('close',()=>dlg.classList.remove('album-dialog'),{once:true});
-  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><p>'+esc(p.name)+'</p><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><div class="toolbar"><button class="primary" id="media-upload">Tải lên</button><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-send">Gửi ảnh/video đã chọn</button><button id="media-download">Tải tệp đã chọn</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
+  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><fieldset class="album-upload"><legend>Tải ảnh / video lên</legend><div class="album-upload-fields"><label>Chọn ảnh hoặc video<input id="media-files" type="file" accept="image/*,video/*" multiple></label><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label></div><button class="primary" id="media-upload">Tải lên</button></fieldset><div class="toolbar"><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
-  let working = false; const selected=new Map(); const send=$('media-send'),download=$('media-download');
+  let working = false;
   const dedup = $('media-dedup');
-  const lock = v => {working=v; dedup.disabled=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;send.disabled=v;download.disabled=v;};
+  const lock = v => {working=v; dedup.disabled=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;};
   const cancel = e => {if(working)e.preventDefault();};
   dlg.addEventListener('cancel',cancel);
   dlg.addEventListener('close',()=>dlg.removeEventListener('cancel',cancel),{once:true});
   close.onclick=()=>dlg.close();
   async function refresh() {
-    list.replaceChildren();selected.clear();prepared=[];shareReady.hidden=true;
+    list.replaceChildren();
     for(const group of ['marketing','private']) {
       const heading=document.createElement('h3');heading.textContent=group==='marketing'?'Ảnh / video quảng cáo':'Giấy tờ nội bộ';list.append(heading);const grid=document.createElement('div');grid.className='album-grid';list.append(grid);let count=0;
       let offset=0;
@@ -1305,7 +1310,7 @@ async function openPropertyMedia(index) {
         for(const f of data||[]){
           if(!f.id)continue;
           const path=root+'/'+group+'/'+f.name;
-          const row=document.createElement('div');row.className='album-card';count++;if(group==='marketing'){const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label','Chọn '+f.name);check.onchange=()=>{if(check.checked)selected.set(path,f);else selected.delete(path)};const choice=document.createElement('label');choice.className='album-choice';choice.append(check,document.createTextNode('Chọn gửi'));row.append(choice);if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.className='album-image';img.style.cursor='zoom-in';img.onclick=()=>view.click();row.append(img);storage.createSignedUrl(path,600).then(({data})=>{if(img.isConnected&&data?.signedUrl)img.src=data.signedUrl;else if(img.isConnected)img.alt='Không tải được ảnh'}).catch(()=>{})}}
+          const row=document.createElement('div');row.className='album-card';count++;if(group==='marketing'){if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.className='album-image';img.style.cursor='zoom-in';img.onclick=()=>view.click();row.append(img);storage.createSignedUrl(path,600).then(({data})=>{if(img.isConnected&&data?.signedUrl)img.src=data.signedUrl;else if(img.isConnected)img.alt='Không tải được ảnh'}).catch(()=>{})}}
           if(group==='marketing'&&(/^video\//.test(f.metadata?.mimetype||'')||/\.(mp4|mov|webm|m4v)$/i.test(f.name))){const video=document.createElement('video');video.className='album-image';video.controls=true;video.preload='none';video.playsInline=true;row.append(video);storage.createSignedUrl(path,600).then(({data})=>{if(video.isConnected&&data?.signedUrl)video.src=data.signedUrl}).catch(()=>{})}const name=document.createElement('span');name.className='album-name';name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');row.append(name);
           const view=document.createElement('button');view.textContent='Xem / tải';view.onclick=async()=>{
             const w=window.open('about:blank','_blank');if(w)w.opener=null;
@@ -1323,11 +1328,6 @@ async function openPropertyMedia(index) {
       if(!count){const empty=document.createElement('p');empty.className='muted';empty.textContent='Chưa có tệp trong album này.';grid.append(empty)}
     }
   }
-  async function chosenFiles(){const items=[...selected];if(!items.length)throw Error('Chọn ảnh/video muốn gửi trước.');if(items.length>30)throw Error('Chọn tối đa 30 tệp.');let total=0;const out=[];for(const [path,f] of items){const {data,error}=await storage.download(path);if(error)throw error;total+=data.size;if(total>80*1024*1024)throw Error('Tổng dung lượng vượt 80 MB.');out.push(new File([data],f.name.replace(/^[a-f0-9-]+__/i,''),{type:data.type||f.metadata?.mimetype||'application/octet-stream'}))}return out}
-  let prepared=[];const shareReady=document.createElement('button');shareReady.textContent='Mở bảng chia sẻ';shareReady.hidden=true;send.after(shareReady);shareReady.onclick=async()=>{try{if(!navigator.canShare?.({files:prepared}))throw Error('Thiết bị không hỗ trợ chia sẻ tệp. Dùng Tải tệp đã chọn.');await navigator.share({files:prepared})}catch(e){if(e.name!=='AbortError')status.textContent=e.message}};
-  send.onclick=async()=>{if(working)return;lock(true);shareReady.hidden=true;prepared=[];try{prepared=await chosenFiles();shareReady.hidden=false;status.textContent='Đã chuẩn bị '+prepared.length+' tệp. Bấm Mở bảng chia sẻ.'}catch(e){status.textContent=e.message}finally{lock(false)}};
-  list.addEventListener('change',()=>{prepared=[];shareReady.hidden=true});
-  download.onclick=async()=>{if(working)return;lock(true);try{for(const f of await chosenFiles())downloadFile([f],f.type,f.name)}catch(e){status.textContent=e.message}finally{lock(false)}};
   dedup.onclick = async () => {
     if (working || busy) return;
     lock(true);
@@ -1416,7 +1416,7 @@ async function openPropertyMedia(index) {
   dlg.showModal();lock(true);try{await refresh();}catch(e){status.textContent='Chưa truy cập được kho ảnh: '+e.message;}finally{lock(false);}
 }
 
-async function sharePropertyAt(index){
+async function sharePropertyAt(index, fromDescription = false){
  if(!user||busy)return;
  const p=db.properties[index];if(!p)return;
  const dlg=$('dlg'),account=user.id;
@@ -1428,19 +1428,20 @@ async function sharePropertyAt(index){
     (value?'':' disabled')+'><span>'+esc(label)+
     (!publicShareField(key)?'<small class="muted"> · '+(key==='listingContent'?'Nội dung đã lưu':'Nội bộ')+'</small>':'')+
     (!value?'<small class="muted"> · Chưa nhập</small>':'')+'</span></label>').join('')+'</div></section>').join('');
- dlg.innerHTML='<h2>Gởi khách/Đăng tin</h2><div class="toolbar"><button type="button" id="share-mode-customer">Gởi khách</button>'+
-  '<button type="button" id="share-mode-post">Đăng tin nhanh</button></div>'+
-  '<fieldset><legend>Trường thông tin từ mẫu nhập kho</legend><div class="toolbar">'+
-  '<button type="button" id="share-fields-all">Chọn tất cả trường đã nhập</button><button type="button" id="share-fields-none">Bỏ chọn trường</button></div>'+
+ const modeBar=fromDescription?'':'<div class="toolbar"><button type="button" id="share-mode-customer">Gởi khách</button>'+
+  '<button type="button" id="share-mode-post">Đăng tin nhanh</button></div>';
+ dlg.innerHTML='<div class="quick-property-share"><h2>'+(fromDescription?'Gởi nhanh cho khách':'Gởi khách/Đăng tin')+'</h2>'+modeBar+
+  '<fieldset><legend>Chọn thông tin từ hồ sơ</legend><div class="toolbar">'+
+  '<button type="button" id="share-fields-all">Chọn tất cả trường đã nhập</button><button type="button" id="share-fields-none">Bỏ chọn</button></div>'+
   '<div class="share-field-list">'+choices+'</div><p id="share-internal-status" class="muted" role="status" hidden></p></fieldset>'+
-  '<div class="toolbar"><button type="button" id="share-build">Tạo bài theo mẫu Tuấn Phan</button></div>'+
-  '<label>Bản nháp bài viết<textarea id="share-description" rows="9" placeholder="Chọn trường để soạn bài"></textarea></label>'+
-  '<p class="muted">Bạn có thể sửa bản nháp trước khi sao chép. Khi đổi các trường đã chọn, app sẽ tạo lại nội dung.</p>'+
- '<fieldset><legend>Ảnh / Video BĐS</legend><div class="toolbar"><button id="share-all">Chọn tất cả</button><button id="share-none">Bỏ chọn</button></div><div id="share-photo" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px"></div></fieldset><label>Thêm ảnh hoặc video từ thiết bị<input id="share-local" type="file" accept="image/*,video/*" multiple></label><div id="share-local-list"></div><p class="muted">Ảnh và video từ thiết bị chỉ dùng cho lượt gởi này. Kiểm tra nội dung và tệp trước khi chia sẻ.</p><div class="toolbar"><button class="primary" id="share-send" disabled>Gởi nội dung + tệp</button><button id="share-text-only">Gửi riêng nội dung</button><button id="share-copy">Copy bài viết</button><button id="share-images-only" disabled>Gởi tệp đã chọn</button><button id="share-copy-image" disabled>Copy ảnh đầu tiên</button><button id="share-card" disabled>Tạo ảnh thông tin BĐS</button><button id="share-card-download" hidden>Tải ảnh thông tin</button><button id="share-download" disabled>Tải tệp đã chọn</button><button id="share-close">Đóng</button></div><p id="share-status" role="status">Đang tải album…</p>';
- const photo=$('share-photo'),send=$('share-send'),status=$('share-status'),down=$('share-download'),desc=$('share-description');
- const copy=$('share-copy'),textOnly=$('share-text-only');
- let entries=[],files=[],localFiles=[],generation=0,closed=false,cardBlob=null;
- const imagesOnly=$('share-images-only'),copyImage=$('share-copy-image'),card=$('share-card'),cardDown=$('share-card-download');
+  '<label>Xem trước nội dung<textarea id="share-description" rows="6" placeholder="Chọn thông tin để xem trước"></textarea></label>'+
+  '<details class="share-attachments"><summary>Kèm ảnh / video</summary>'+
+  '<label>Chọn tệp từ thiết bị<input id="share-local" type="file" accept="image/*,video/*" multiple></label><div id="share-local-list"></div>'+
+  '<div id="share-photo" class="share-media-grid"></div></details>'+
+  '<div class="toolbar quick-share-actions"><button class="primary" type="button" id="share-send" disabled>Gởi nhanh</button>'+
+  '<button type="button" id="share-close">'+(fromDescription?'Về mô tả':'Đóng')+'</button></div>'+
+  '<p id="share-status" role="status" class="muted"></p></div>';
+ const photo=$('share-photo'),send=$('share-send'),status=$('share-status'),desc=$('share-description');
  const customerMode=$('share-mode-customer'),postMode=$('share-mode-post');
  const groupsInDialog=[...dlg.querySelectorAll('.share-form-group')];
  const options=Array.from(dlg.querySelectorAll('[data-share-option]'));
@@ -1458,37 +1459,24 @@ async function sharePropertyAt(index){
   customer:{keys:new Set(),text:''},
   post:{keys:new Set(publicDefaults),text:postText(available.filter(({key})=>publicDefaults.has(key)))},
  };
+ let entries=[],files=[],localFiles=[],generation=0,closed=false,preparing=false,mediaError='';
  const content=()=>desc.value.trim();
- const updateActions=()=>{
-  const hasText=!!content();
-  const imageSelected=files.some(file=>file.type.startsWith('image/'));
-  textOnly.disabled=copy.disabled=!hasText;
-  send.disabled=!navigator.share||!hasText||!files.length;
-  card.disabled=!hasText||!imageSelected;
-  copyImage.disabled=!imageSelected;
- };
- let cardRevision=0;
- const refreshActions=()=>{
-  cardRevision++;
-  cardBlob=null;
-  cardDown.hidden=true;
-  updateActions();
- };
+ const updateActions=()=>{send.disabled=preparing||!!mediaError||(!content()&&!files.length);};
  const note=$('share-internal-status');
  const updateInternalNote=()=>{
   const count=getFields().filter(({key})=>!publicShareField(key)&&key!=='listingContent').length;
   note.hidden=!count;
-  note.textContent=count?'Bản nháp có '+count+' trường nội bộ đã chọn.':'';
+  note.textContent=count?'Đang kèm '+count+' trường nội bộ.':'';
  };
  const refreshContent=()=>{
   desc.value=postText(getFields());
   updateInternalNote();
-  refreshActions();
+  updateActions();
  };
  const setMode=isPost=>{
   quickPost=isPost;
-  customerMode.setAttribute('aria-pressed',String(!isPost));
-  postMode.setAttribute('aria-pressed',String(isPost));
+  customerMode?.setAttribute('aria-pressed',String(!isPost));
+  postMode?.setAttribute('aria-pressed',String(isPost));
   const current=isPost?modes.post:modes.customer;
   for(const row of options){
    const key=row.dataset.shareOption;
@@ -1497,10 +1485,9 @@ async function sharePropertyAt(index){
   }
   for(const group of groupsInDialog)group.hidden=!group.querySelector('[data-share-option]:not([hidden])');
   desc.value=current.text;
-  send.textContent=isPost?'Chia sẻ để đăng tin':'Gởi nội dung + tệp';
-  imagesOnly.hidden=card.hidden=copyImage.hidden=isPost;
+  send.textContent=isPost?'Chia sẻ để đăng tin':'Gởi nhanh';
   updateInternalNote();
-  refreshActions();
+  updateActions();
  };
  const switchMode=isPost=>{
   if(quickPost===isPost)return;
@@ -1509,77 +1496,95 @@ async function sharePropertyAt(index){
   current.text=content();
   setMode(isPost);
  };
- customerMode.onclick=()=>switchMode(false);
- postMode.onclick=()=>switchMode(true);
+ if(customerMode)customerMode.onclick=()=>switchMode(false);
+ if(postMode)postMode.onclick=()=>switchMode(true);
  for(const check of checks.values())check.onchange=refreshContent;
- const chooseFields=predicate=>{
-  for(const [key,check] of checks)check.checked=!check.disabled&&predicate(key);
+ const chooseFields=on=>{
+  for(const [key,check] of checks)check.checked=on&&!check.disabled&&(!quickPost||publicShareField(key));
   refreshContent();
  };
- $('share-fields-none').onclick=()=>chooseFields(()=>false);
- $('share-fields-all').onclick=()=>chooseFields(key=>!quickPost||publicShareField(key));
- $('share-build').onclick=()=>{
-  if(!getFields().length){chooseFields(key=>publicDefaults.has(key));return;}
-  refreshContent();
- };
- desc.oninput=refreshActions;
- setMode(quickPost);
+ $('share-fields-none').onclick=()=>chooseFields(false);
+ $('share-fields-all').onclick=()=>chooseFields(true);
+ desc.oninput=updateActions;
+ setMode(false);
+
  const storage=client.storage.from('property-media'),root=account+'/'+p.id+'/marketing';
  const active=()=>!closed&&photo.isConnected&&user?.id===account;
- $('share-close').onclick=()=>dlg.close();
- dlg.addEventListener('close',()=>{closed=true;generation++},{once:true});
- async function prepare(){const g=++generation;files=[];send.disabled=down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=true;cardBlob=null;cardDown.hidden=true;const selected=entries.filter(e=>e.check.checked);if(selected.length+localFiles.length>30){status.textContent='Chọn tối đa 30 tệp mỗi lượt.';return}status.textContent='Đang chuẩn bị '+selected.length+' tệp...';try{let total=localFiles.reduce((n,f)=>n+f.size,0);if(total>80*1024*1024)throw Error('Tổng tệp vượt 80 MB');const result=[];for(const e of selected){if(!active()||g!==generation)return;const {data,error}=await storage.download(root+'/'+e.name);if(error)throw error;total+=data.size;if(total>80*1024*1024)throw Error('Tổng tệp vượt 80 MB; chọn ít tệp hơn.');result.push(new File([data],e.name.replace(/^[a-f0-9-]+__/i,''),{type:/^(image|video)\//.test(data.type)?data.type:e.mime}))}if(!active()||g!==generation)return;files=[...result,...localFiles];down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=!files.length;send.disabled=!navigator.share;updateActions();status.textContent='Đã chọn '+files.length+' tệp. '+(navigator.share?'Chọn ứng dụng trong bảng chia sẻ của thiết bị.':'Dùng Copy nội dung và Tải ảnh để gửi qua ứng dụng của mày.')}catch(e){if(active()&&g===generation)status.textContent=e.message}}
- $('share-all').onclick=()=>{entries.forEach(e=>e.check.checked=true);prepare()};$('share-none').onclick=()=>{entries.forEach(e=>e.check.checked=false);localFiles=[];$('share-local').value='';showLocal();prepare()};
- copy.onclick=async()=>{try{await navigator.clipboard.writeText(content());status.textContent='Đã sao chép nội dung.'}catch{desc.focus();desc.select();status.textContent='Chọn Sao chép trên thiết bị để lấy nội dung.'}};
- function showLocal(){const list=$('share-local-list');list.replaceChildren();localFiles.forEach((f,i)=>{const row=document.createElement('div');row.className='toolbar';const name=document.createElement('span');name.textContent=f.name;const del=document.createElement('button');del.textContent='Bỏ ảnh';del.onclick=()=>{localFiles.splice(i,1);showLocal();prepare()};row.append(name,del);list.append(row)})}
- $('share-local').onchange=e=>{localFiles.push(...Array.from(e.target.files).filter(f=>/^(image|video)\//.test(f.type)));e.target.value='';showLocal();prepare()};
- $('share-text-only').onclick=async()=>{try{if(!navigator.share)throw Error('Thiết bị không hỗ trợ chia sẻ. Dùng Copy bài viết.');await navigator.share({text:content()});status.textContent='Đã chuyển nội dung sang ứng dụng chia sẻ. Kiểm tra tin nhắn.'}catch(e){if(e.name!=='AbortError')status.textContent=e.message}};
- send.onclick=async()=>{if(!confirm('Đã kiểm tra ảnh và nội dung trước khi gửi?'))return;const payload={text:content()};if(files.length){payload.files=files;if(!navigator.canShare?.(payload)){status.textContent='Thiết bị không hỗ trợ gửi chung ảnh và nội dung. Dùng Gửi riêng nội dung và Gởi tệp đã chọn.';return}}try{await navigator.share(payload);status.textContent='Đã chuyển sang ứng dụng chia sẻ. Nếu chỉ nhận ảnh, bấm Gửi riêng nội dung hoặc Copy bài viết.'}catch(e){if(e.name!=='AbortError')status.textContent='Chưa xác nhận được kết quả. Kiểm tra tin nhắn trước khi gửi lại.'}};
- imagesOnly.onclick=async()=>{if(!files.length)return;if(!navigator.share||!navigator.canShare?.({files})){status.textContent='Thiết bị không hỗ trợ gởi tệp trực tiếp. Dùng Tải tệp đã chọn hoặc Copy ảnh đầu tiên.';return}try{await navigator.share({files})}catch(e){if(e.name!=='AbortError')status.textContent='Không gởi được tệp. Dùng Tải tệp đã chọn.'}};
- down.onclick=()=>{if(!confirm('Tải '+files.length+' tệp đã chọn?'))return;for(const file of files)downloadFile([file],file.type,file.name)};
-
- async function imageCanvas(file){const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,1800/Math.max(bitmap.width,bitmap.height));const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(bitmap.width*scale));cv.height=Math.max(1,Math.round(bitmap.height*scale));cv.getContext('2d').drawImage(bitmap,0,0,cv.width,cv.height);return cv}finally{bitmap.close()}}
- const png=cv=>new Promise((resolve,reject)=>cv.toBlob(b=>b?resolve(b):reject(Error('Không tạo được ảnh')),'image/png'));
- copyImage.onclick=async()=>{const image=files.find(file=>file.type.startsWith('image/'));if(!image)return;try{if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error('Trình duyệt không hỗ trợ copy ảnh');const blob=imageCanvas(image).then(png);await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);status.textContent='Đã copy ảnh đầu tiên. Dán Ctrl+V vào cửa sổ chat.'}catch(e){status.textContent=e.message+'. Dùng tải bộ ảnh.'}};
- card.onclick=async()=>{
-  const current=content(),g=generation,revision=cardRevision;
-  const selectedImage=files.find(file=>file.type.startsWith('image/'));
-  if(!selectedImage||!current)return;
-  try{
-   const image=await imageCanvas(selectedImage);
-   if(!active()||g!==generation||revision!==cardRevision)return;
-   const cv=document.createElement('canvas');
-   cv.width=1080;
-   const ctx=cv.getContext('2d');
-   const lines=[];
-   ctx.font='32px Arial';
-   for(const paragraph of current.split('\n')){
-    let line='';
-    for(const word of paragraph.trim().split(/\s+/)){
-     const next=line?[line,word].join(' '):word;
-     if(ctx.measureText(next).width<=1000){line=next;continue;}
-     if(line)lines.push(line);
-     if(ctx.measureText(word).width>1000)throw Error('Có dòng quá dài để tạo ảnh. Dùng Sao chép nội dung.');
-     line=word;
-    }
-    lines.push(line);
-   }
-   if(lines.length>55)throw Error('Nội dung quá dài để tạo ảnh. Bỏ chọn vài trường hoặc sao chép nội dung.');
-   const scale=Math.min(1000/image.width,640/image.height);
-   const height=Math.round(image.height*scale);
-   cv.height=160+height+lines.length*42;
-   ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
-   ctx.fillStyle='#124b32';ctx.fillRect(0,0,1080,90);
-   ctx.fillStyle='#fff';ctx.font='bold 38px Arial';ctx.fillText('TUAN LAND60',40,60);
-   ctx.drawImage(image,(1080-image.width*scale)/2,105,image.width*scale,height);
-   ctx.fillStyle='#23352c';ctx.font='32px Arial';
-   lines.forEach((line,i)=>ctx.fillText(line,40,145+height+i*42));
-   const blob=await png(cv);
-   if(!active()||g!==generation||revision!==cardRevision)return;
-   cardBlob=blob;cardDown.hidden=false;status.textContent='Đã tạo ảnh với các thông tin được chọn.';
-  }catch(e){if(active()&&g===generation&&revision===cardRevision)status.textContent=e.message;}
+ $('share-close').onclick=()=>{
+  if(!fromDescription){dlg.close();return;}
+  switchPropertyDialog(dlg,()=>viewPropertyDescription(db.properties.findIndex(item=>item.id===p.id)));
  };
- cardDown.onclick=()=>{if(cardBlob)downloadFile([cardBlob],'image/png','Thong-tin-BDS.png')};
+ dlg.addEventListener('close',()=>{closed=true;generation++;},{once:true});
+
+ async function prepare(){
+  const current=++generation, selected=entries.filter(entry=>entry.check.checked);
+  preparing=true;mediaError='';files=[];updateActions();
+  try{
+   if(selected.length+localFiles.length>30)throw Error('Chọn tối đa 30 tệp mỗi lượt.');
+   let total=localFiles.reduce((sum,file)=>sum+file.size,0);
+   if(total>80*1024*1024)throw Error('Tổng dung lượng vượt 80 MB.');
+   const result=[];
+   if(selected.length)status.textContent='Đang chuẩn bị tệp…';
+   for(const entry of selected){
+    if(!active()||current!==generation)return;
+    const {data,error}=await storage.download(root+'/'+entry.name);
+    if(error)throw error;
+    total+=data.size;
+    if(total>80*1024*1024)throw Error('Tổng dung lượng vượt 80 MB.');
+    result.push(new File([data],entry.name.replace(/^[a-f0-9-]+__/i,''),{type:/^(image|video)\//.test(data.type)?data.type:entry.mime}));
+   }
+   if(!active()||current!==generation)return;
+   files=[...result,...localFiles];
+   status.textContent=files.length?'Đã chọn '+files.length+' tệp.':'';
+  }catch(error){
+   if(!active()||current!==generation)return;
+   mediaError=error.message;
+   status.textContent=mediaError+' Bỏ chọn hoặc thay tệp để gởi tiếp.';
+  }finally{
+   if(active()&&current===generation){preparing=false;updateActions();}
+  }
+ }
+
+ function showLocal(){
+  const list=$('share-local-list');
+  list.replaceChildren();
+  localFiles.forEach((file,i)=>{
+   const row=document.createElement('div');
+   row.className='toolbar';
+   const name=document.createElement('span');
+   name.textContent=file.name;
+   const remove=document.createElement('button');
+   remove.type='button';
+   remove.textContent='Bỏ tệp';
+   remove.onclick=()=>{localFiles.splice(i,1);showLocal();prepare();};
+   row.append(name,remove);
+   list.append(row);
+  });
+ }
+ $('share-local').onchange=e=>{
+  localFiles.push(...Array.from(e.target.files).filter(f=>/^(image|video)\//.test(f.type)));
+  e.target.value='';
+  showLocal();prepare();
+ };
+ send.onclick=async()=>{
+  if(preparing||mediaError||!active())return;
+  const text=content();
+  const payload={};
+  if(text)payload.text=text;
+  if(files.length)payload.files=files;
+  if(!Object.keys(payload).length)return;
+  if(!navigator.share){
+   if(text){desc.focus();desc.select();}
+   status.textContent=files.length?'Trình duyệt này không mở được bảng chia sẻ tệp.':'Trình duyệt này không mở được bảng chia sẻ. Bạn có thể chép phần văn bản đang được chọn.';
+   return;
+  }
+  if(files.length&&!navigator.canShare?.(payload)){
+   status.textContent='Thiết bị không hỗ trợ chia sẻ các tệp đã chọn. Bỏ tệp hoặc chọn tệp khác.';
+   return;
+  }
+  try{await navigator.share(payload);status.textContent='Đã chuyển sang bảng chia sẻ của thiết bị.';}
+  catch(error){if(error.name!=='AbortError')status.textContent='Chưa chia sẻ được nội dung. Thử lại.';}
+ };
 
  dlg.showModal();
  try {
@@ -1614,7 +1619,7 @@ async function sharePropertyAt(index){
    }
    if(!data||data.length<100)break;
   }
-  if(active())await prepare();
+  if(active()&&!entries.length)photo.textContent='Album chưa có ảnh hoặc video quảng cáo.';
  }catch(e){
   if(active()){status.textContent='Không tải được album: '+e.message;updateActions();}
  }
@@ -1627,7 +1632,7 @@ async function previewPropertyAlbum(p, canLeave = () => true, readOnly = false){
  if(!p){box.textContent='Chọn ảnh hoặc video để tải lên trước khi lưu BĐS.';return}
  const account=user.id,storage=client.storage.from(mediaBucket),root=account+'/'+p.id+'/marketing';
  if(!readOnly){
- const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!canLeave()||!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;$('dlg').close();openPropertyMedia(db.properties.findIndex(x=>x.id===p.id))};box.append(open);const share=document.createElement('button');share.type='button';share.textContent='Gửi ảnh';share.style.gridColumn='1/-1';share.onclick=()=>{if(!canLeave()||!confirm('Mở chọn ảnh gửi khách? Các chỉnh sửa chưa lưu sẽ không được giữ.'))return;$('dlg').close();sharePropertyAt(db.properties.findIndex(x=>x.id===p.id))};box.append(share);
+ const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!canLeave()||!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;switchPropertyDialog($('dlg'),()=>openPropertyMedia(db.properties.findIndex(x=>x.id===p.id)))};box.append(open);
  }
  const status=document.createElement('span');status.style.gridColumn='1/-1';status.textContent='Đang tải album...';box.append(status);
  try{let offset=0,count=0;while(box.isConnected&&user?.id===account){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!box.isConnected||user?.id!==account)return;for(const f of data||[]){if(!f.id)continue;count++;const item=document.createElement('div');item.style.cssText='min-width:0;overflow:hidden';const name=document.createElement('small');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');name.style.overflowWrap='anywhere';if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:85px;object-fit:cover;border-radius:8px';item.append(img);const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(box.isConnected&&user?.id===account&&signed.data?.signedUrl)img.src=signed.data.signedUrl}else if(readOnly && /^(video\/)/.test(f.metadata?.mimetype||'')){
