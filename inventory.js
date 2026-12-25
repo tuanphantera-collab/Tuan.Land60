@@ -5,6 +5,8 @@ const propertyYesNo = ['', 'Có', 'Không'];
 
 const propertyLandUses = ['', 'Đất ở', 'Nông nghiệp', 'Đất ở + Nông nghiệp'];
 const propertyRoadAccess = ['', 'Xe hơi né nhau', 'Xe hơi né xe máy', 'Ba gác', 'Xe máy'];
+const propertyLocationFields = [['province', 'Tỉnh / thành phố'], ['ward', 'Xã / phường']];
+const propertyRoomFields = [['bedrooms', 'Phòng ngủ'], ['bathrooms', 'WC']];
 const propertyLayoutChoices = [
   ['hasCarYard', 'Sân xe hơi'], ['hasMotorbikeYard', 'Sân xe máy'],
   ['hasLivingRoom', 'Phòng khách'], ['hasRoofTerrace', 'Sân thượng'],
@@ -173,8 +175,8 @@ function propertyField(property, [key, label, kind]) {
   if (key === 'layoutFeatures') {
     const choices = propertyLayoutChoices.map(([name, text]) =>
       `<label style="display:flex;gap:8px;align-items:center"><input style="width:auto" type="checkbox" name="${name}" ${property.layoutOptions?.includes(name) ? 'checked' : ''}>${text}</label>`).join('');
-    const rooms = [['bedrooms', 'Phòng ngủ (số phòng)'], ['bathrooms', 'WC (số phòng)']].map(([name, text]) =>
-      `<label>${text}<input type="number" name="${name}" min="0" step="1" value="${esc(property[name] ?? '')}"></label>`).join('');
+    const rooms = propertyRoomFields.map(([name, text]) =>
+      `<label>${text} (số phòng)<input type="number" name="${name}" min="0" step="1" value="${esc(property[name] ?? '')}"></label>`).join('');
     const previous = value ? `<small style="grid-column:1/-1" class="muted">Công năng đã lưu: ${esc(value)}</small>` : '';
     return `<fieldset class="property-fields" style="grid-column:1/-1"><legend>${label}</legend>${choices}${rooms}${previous}</fieldset>`;
   }
@@ -336,14 +338,19 @@ function buildPropertySocialDraft(property, includeContact = true) {
   const width = value => Number(value) > 0 ? clean(value) + ' m' : '';
   const count = value => Number(value) > 0 ? clean(value) : '';
   const label = (name, value) => clean(value) ? name + ': ' + clean(value) : '';
-  const location = clean(property.publicLocation) || [property.neighborhood, property.street, property.ward, property.province].map(clean).filter(Boolean).join(', ');
+  const addressParts = uniquePropertyText([property.neighborhood, property.street, property.ward, property.province]);
+  const location = addressParts.join(', ');
+  const extraFields = [['Mô tả vị trí', property.publicLocation], ['Tiện ích và kết nối giao thông', property.publicAmenities],
+    ['Điểm đặc biệt cần lưu ý', property.sellingPoints]];
+  const uniqueExtras = new Set(uniquePropertyText(extraFields.map(([, value]) => value), [...addressParts, location]));
   const price = propertyPriceVnd(property);
   const layout = propertyLayoutChoices.filter(([name]) => property.layoutOptions?.includes(name))
-    .map(([, text]) => text).join(', ') || property.layoutFeatures;
+    .map(([, text]) => text).join(', ');
   const lead = property.status === 'Đang bán' && type ? 'Bán ' + type.toLocaleLowerCase('vi') : type;
-  const headline = [lead || 'Bất động sản', clean(property.ward)].filter(Boolean).join(' tại ');
+  const headline = lead || 'Bất động sản';
   const facts = [
     label('Vị trí', location),
+    ...extraFields.filter(([, value]) => uniqueExtras.delete(clean(value))).map(([name, value]) => label(name, value)),
     [label('Diện tích đất', area(property.landArea)), label('Ngang', width(property.width)), label('Diện tích sàn', area(property.floorArea))].filter(Boolean).join(' · '),
     [label('Kết cấu', property.structure), label('Tình trạng', property.condition), label('Hướng', property.direction)].filter(Boolean).join(' · '),
     [label('Công năng', layout), label('Phòng ngủ', count(property.bedrooms)), label('WC', count(property.bathrooms))].filter(Boolean).join(' · '),
@@ -352,8 +359,6 @@ function buildPropertySocialDraft(property, includeContact = true) {
     label('Pháp lý', legalType(property.legal) || property.legal),
     label('Mục đích sử dụng', propertyLandUseChoice(property.landUse) || property.landUse),
     property.constructionCompletion === 'Có' ? 'Có hoàn công nhà.' : property.constructionCompletion === 'Không' ? 'Chưa hoàn công nhà.' : '',
-    label('Tiện ích và kết nối', property.publicAmenities),
-    label('Điểm cần lưu ý', property.sellingPoints),
     price > 0 ? 'Giá bán: ' + formatVnd(price) + (property.negotiable === 'Có' ? ' (có thương lượng)' : property.negotiable === 'Không' ? ' (không thương lượng)' : '') : '',
     property.bankSupport === 'Có' ? 'Có hỗ trợ vay ngân hàng.' : property.bankSupport === 'Không' ? 'Không hỗ trợ vay ngân hàng.' : '',
   ].filter(Boolean);
@@ -363,49 +368,76 @@ function buildPropertySocialDraft(property, includeContact = true) {
   return [headline, facts.join('\n'), includeContact && 'Liên hệ: ' + publicPropertyContact].filter(Boolean).join('\n\n');
 }
 
-function inventoryDescriptionUpdate(properties) {
-  let generated = 0, converted = 0, skipped = 0, archived = 0;
-  const updated = properties.map(property => {
-    const next = {...property};
-    const landUse = lookupKey(property.landUse);
-    if (/^odt(?:\s*[-–—:]\s*dat o (?:tai )?do thi)?$/.test(landUse)) {
-      next.landUse = 'Đất ở';
-      next.landUseBeforeDescriptionUpdate = property.landUse;
-      converted++;
-    }
-    const {province, ward} = savedLocation(next);
-    const article = buildPropertySocialDraft({
-      ...next,
-      ward: ward || next.ward,
-      province: next.province || next.oldProvince || ward ? province : '',
-    });
-    if (!article) {
-      skipped++;
-      return next;
-    }
-    generated++;
-    if (article !== property.listingContent) {
-      const previous = property.listingContent ?? property.summary;
-      if (typeof previous === 'string' && previous.trim()) {
-        next.listingContentBeforeUpdate = previous;
-        archived++;
-      }
-      next.listingContent = article;
-    }
-    return next;
-  });
-  return {properties:updated, generated, converted, skipped, archived};
+function propertyTextKey(value) {
+  return lookupKey(value).replace(/[\s,.;:–—-]+/g, ' ').trim();
 }
 
-async function updateInventoryDescriptions() {
-  if (!user || busy || db.descriptionUpdate || !db.properties.length) return;
-  const {properties, ...result} = inventoryDescriptionUpdate(db.properties);
+function uniquePropertyText(values, existing = []) {
+  const seen = new Set(existing.map(propertyTextKey));
+  return values.map(value => String(value ?? '').trim()).filter(value => {
+    const key = propertyTextKey(value);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function propertyFormSections() {
+  return [
+    ...propertySections.map(([title, fields]) => [title, fields.flatMap(field => {
+      if (field[0] === 'layoutFeatures') return [field, ...propertyRoomFields];
+      return [field];
+    })]).map(([title, fields]) => [title, title === 'Địa chỉ' ? [...propertyLocationFields, ...fields] : fields]),
+    ['Giao dịch', [propertyStatusField]],
+  ];
+}
+
+function synchronizePropertyForms(properties) {
+  const keys = propertyFormSections().flatMap(([, fields]) => fields.map(([key]) => key));
+  let generated = 0, skipped = 0, filled = 0;
+  const updated = properties.map(property => {
+    const next = {...property};
+    const {province, ward} = savedLocation(property);
+    if (ward) next.ward = ward;
+    if ((property.province || property.oldProvince || ward) && province) next.province = province;
+    if (!String(property.contact ?? '').trim()) {
+      next.contact = uniquePropertyText([property.phone, property.contactZalo, property.contactFacebook]).join(' / ');
+    }
+    const price = propertyPriceVnd(property);
+    if (price !== null) next.priceVnd = price;
+    const connection = lookupKey(property.roadConnection).replace(/^duong\s+/, '');
+    if (connection === 'thong' || connection === 'cut') next.roadConnection = connection === 'thong' ? 'Thông' : 'Cụt';
+    const type = propertyType(property.type), legal = legalType(property.legal), role = senderRoleChoice(property.senderRole);
+    if (type) next.type = type;
+    if (legal) next.legal = legal;
+    if (role) next.senderRole = role;
+    if (!Array.isArray(property.layoutOptions)) {
+      const legacyOptions = String(property.layoutFeatures ?? '').split(/[,;\n·]+/).map(propertyTextKey);
+      next.layoutOptions = propertyLayoutChoices.filter(([, label]) => legacyOptions.includes(propertyTextKey(label))).map(([name]) => name);
+    }
+    for (const key of keys) if (next[key] == null) next[key] = '';
+    for (const key of [...keys, 'layoutOptions']) {
+      if (!String(property[key] ?? '').trim() && String(next[key] ?? '').trim() && key !== 'listingContent') filled++;
+    }
+    const article = buildPropertySocialDraft(next);
+    const previous = String(property.listingContent ?? property.summary ?? '');
+    if (previous.trim() && previous !== article && previous !== property.listingContentBeforeUpdate) {
+      next.listingContentBeforeFormSync = previous;
+    }
+    next.listingContent = article;
+    if (article) generated++;
+    else skipped++;
+    return next;
+  });
+  return {properties:updated, total:properties.length, generated, skipped, filled};
+}
+
+async function syncLatestPropertyForm() {
+  if (!user || busy || db.propertyFormSync || !db.properties.length) return;
+  const {properties, ...result} = synchronizePropertyForms(db.properties);
   db.properties = properties;
-  db.descriptionUpdate = result;
-  if (await save()) {
-    $('syncstatus').textContent = 'Đã lưu trực tuyến. Đã cập nhật '+result.generated+
-      ' mô tả; chuyển '+result.converted+' hồ sơ ODT sang Đất ở.';
-  }
+  db.propertyFormSync = result;
+  await save();
 }
 
 function setupPropertySocialDraft(form) {
@@ -1040,25 +1072,27 @@ function searchProperty(property, query) {
   return lookupKey(query).split(/\s+/).every(word => text.includes(word));
 }
 
+function propertyCard(property, index, duplicates, inDescription = false) {
+  const price = formatVnd(propertyPriceVnd(property)) || 'Chưa có giá';
+  const type = propertyType(property.type) || property.type || 'Chưa phân loại';
+  const ward = savedLocation(property).ward || property.ward || '—';
+  const thumb = '<button type="button" class="media-thumb" data-media-id="'+esc(property.id)+'" '+
+    (inDescription ? 'id="description-cover"' : 'onclick="openPropertyMedia('+index+')"')+
+    ' aria-label="'+(inDescription ? 'Tới ảnh và video' : 'Mở album BĐS')+'">Chưa có ảnh</button>';
+  return '<div class="inventory-product-card"><div class="inventory-product-cover">'+thumb+
+    inventoryCodeCell(property.propertyCode,duplicates)+'</div><div class="inventory-product-info"><strong class="inventory-product-price">'+esc(price)+'</strong>'+
+    '<span>Loại SP <b>'+esc(type)+'</b></span><span>Xã/Phường <b>'+esc(ward)+'</b></span>'+
+    (inDescription ? '' : '<button type="button" onclick="viewPropertyDescription('+index+')">Mô tả chi tiết</button>')+
+    '</div></div>';
+}
+
 function inventoryProductRows() {
   const duplicates = duplicatePropertyCodeKeys(db.properties);
   const items = db.properties.map((p, index) => ({p, index})).filter(({p}) =>
     parcelMatch(p) && priceMatch(p) && quickInventoryLocationMatch(p, neighborhoodFilter, streetFilter) &&
     searchProperty(p,q) && (!filter || p.status === filter) &&
     (!typeFilter || (propertyType(p.type) || 'Chưa phân loại') === typeFilter));
-  const headers = ['Ảnh đại diện', 'Mã BĐS', 'Thông tin', 'Loại SP', 'Phường/xã', 'Giá bán'];
-  return '<table class="inventory-products" role="table"><thead><tr role="row">'+headers.map(label =>
-    '<th role="columnheader" scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>'+items.map(({p,index}) => {
-      const cells = [
-        '<button class="media-thumb" data-media-id="'+esc(p.id)+'" onclick="openPropertyMedia('+index+')" aria-label="Mở album BĐS">Chưa có ảnh</button>',
-        inventoryCodeCell(p.propertyCode,duplicates),
-        '<button onclick="viewPropertyDescription('+index+')">Thông tin</button>',
-        esc(propertyType(p.type) || 'Chưa phân loại'),
-        esc(savedLocation(p).ward || p.ward || '—'),
-        '<b>'+esc(formatVnd(propertyPriceVnd(p)) || '—')+'</b>',
-      ];
-      return '<tr role="row">'+cells.map((cell,i)=>'<td role="cell" data-label="'+headers[i]+'">'+cell+'</td>').join('')+'</tr>';
-    }).join('')+'</tbody></table>';
+  return '<div class="inventory-product-list">'+items.map(({p,index}) => propertyCard(p,index,duplicates)).join('')+'</div>';
 }
 
 function propertyDescriptionSections(property) {
@@ -1073,36 +1107,20 @@ function propertyDescriptionSections(property) {
     ward: location.ward || property.ward,
     layoutFeatures: layout,
     senderRole: senderRoleChoice(property.senderRole) || property.senderRole,
-    contact: property.contact || [property.phone, property.contactZalo, property.contactFacebook].filter(Boolean).join(' / '),
+    contact: property.contact || uniquePropertyText([property.phone, property.contactZalo, property.contactFacebook]).join(' / '),
     priceVnd: formatVnd(propertyPriceVnd(property)),
-    minimumPriceVnd: formatVnd(propertyPriceVnd(property, 'minimumPrice')),
-    commissionDisplay: inventoryCommission(property),
-    listingContent: property.listingContent || property.summary,
+    listingContent: property.listingContent ?? property.summary,
     landUse: propertyLandUseChoice(property.landUse) || property.landUse,
   };
-  const additions = {
-    'Thông tin chung': [['name', 'Tên BĐS']],
-    'Địa chỉ': [['province', 'Tỉnh / thành phố'], ['ward', 'Xã / phường']],
-    'Thửa đất và diện tích': [['length', 'Dài (m)'], ['residentialArea', 'Diện tích đất ở (m²)']],
-    'Pháp lý': [['planning', 'Quy hoạch']],
-    'Nhà ở': [['bedrooms', 'Phòng ngủ'], ['bathrooms', 'WC']],
-    'Người gửi và liên hệ nội bộ': [['minimumPriceVnd', 'Giá tối thiểu (VNĐ)'], ['commissionDisplay', 'Hoa hồng'], ['notes', 'Ghi chú nội bộ']],
-  };
-  return [
-    ...propertySections.map(([title, fields]) => [title, title === 'Địa chỉ'
-      ? [...additions[title], ...fields] : [...fields, ...(additions[title] || [])]]),
-    ['Giao dịch', [propertyStatusField]],
-    ['Thông tin đã lưu trước đây', [
-      ['oldProvince', 'Tỉnh / thành phố cũ'], ['oldDistrict', 'Quận / huyện cũ'],
-      ['oldWard', 'Xã / phường cũ'], ['legacyWard', 'Xã / phường trước khi cập nhật'],
-      ['region', 'Khu vực'], ['address', 'Địa chỉ'], ['area', 'Diện tích chung (m²)'],
-      ['road', 'Thông tin đường'], ['floors', 'Số tầng đã lưu'],
-      ['layoutNotes', 'Công năng ghi trước đây'],
-      ['landUseBeforeDescriptionUpdate', 'Mục đích sử dụng trước khi cập nhật'],
-      ['listingContentBeforeUpdate', 'Bài mô tả trước khi cập nhật'],
-    ]],
-  ].map(([title, fields]) => [title, fields
-    .map(([key, label]) => ({key, label, value: String(key === 'layoutNotes' ? property.layoutFeatures ?? '' : values[key] ?? '').trim()}))
+  const address = [values.neighborhood, values.street, values.ward, values.province];
+  const known = new Set([...address, uniquePropertyText(address).join(', ')].map(propertyTextKey));
+  for (const key of ['publicLocation', 'publicAmenities', 'sellingPoints']) {
+    const normalized = propertyTextKey(values[key]);
+    if (known.has(normalized)) values[key] = '';
+    else known.add(normalized);
+  }
+  return propertyFormSections().map(([title, fields]) => [title, fields
+    .map(([key, label]) => ({key, label, value: String(values[key] ?? '').trim()}))
     .filter(field => field.value)]);
 }
 
@@ -1116,11 +1134,17 @@ function viewPropertyDescription(index) {
   const property = db.properties[index];
   if (!property) return;
   const dialog = $('dlg');
-  const sections = propertyDescriptionSections(property).filter(([, fields]) => fields.length);
+  const headerFields = new Set(['propertyCode','type','ward','priceVnd']);
+  const currentDraft = buildPropertySocialDraft(property);
+  const sections = propertyDescriptionSections(property)
+    .map(([title, fields]) => [title, fields.filter(({key, value}) =>
+      !headerFields.has(key) && (key !== 'listingContent' || value !== currentDraft))])
+    .filter(([, fields]) => fields.length);
   const blocks = sections.map(([title, fields]) => '<section><h3>'+esc(title)+'</h3><dl>'+
     fields.map(({key, label, value}) => '<div'+(key === 'listingContent' || value.length > 100 ? ' class="property-detail-wide"' : '')+'><dt>'+
       esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl></section>').join('');
-  dialog.innerHTML = '<div class="property-detail"><h2>Mô tả bất động sản</h2>'+blocks+
+  dialog.innerHTML = '<div class="property-detail"><h2>Mô tả chi tiết</h2>'+
+    propertyCard(property,index,duplicatePropertyCodeKeys(db.properties),true)+blocks+
     '<section><h3>Ảnh / Video</h3><div id="property-album-preview" class="property-detail-media"></div></section>'+
     '<div class="toolbar property-detail-actions"><button type="button" id="desc-info">Sửa</button>'+
     '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-customer" class="primary">Gởi khách</button></div></div>';
@@ -1130,13 +1154,15 @@ function viewPropertyDescription(index) {
     const current = db.properties.findIndex(item => item.id === property.id);
     if (current >= 0) switchPropertyDialog(dialog, () => sharePropertyAt(current, false, true));
   };
+  $('description-cover').onclick = () => $('property-album-preview').scrollIntoView({block:'nearest'});
   dialog.showModal();
+  loadOneThumb($('description-cover'),user.id);
   previewPropertyAlbum(property, () => true, true);
 }
 
 const customerPropertyKeys = new Set([
-  'type', 'province', 'ward', 'neighborhood', 'street', 'landArea', 'width', 'length',
-  'residentialArea', 'legal', 'landUse', 'constructionCompletion', 'structure', 'condition',
+  'type', 'province', 'ward', 'neighborhood', 'street', 'landArea', 'width',
+  'legal', 'landUse', 'constructionCompletion', 'structure', 'condition',
   'floorArea', 'layoutFeatures', 'bedrooms', 'bathrooms', 'furnishing', 'direction',
   'roadAccess', 'roadWidth', 'roadConnection', 'priceVnd', 'negotiable',
   'bankSupport', 'publicLocation', 'publicAmenities', 'sellingPoints', 'status',
@@ -1308,7 +1334,7 @@ async function sharePropertyAt(index,quickPost=false,fromDescription=false){
  if(!user||busy)return;
  const p=db.properties[index];if(!p)return;
  const dlg=$('dlg'),account=user.id;
- const article=p.listingContent||p.summary||'';
+ const article=p.listingContent??p.summary??'';
  const available=quickPost?[]:customerFields(p);
  const choiceFields=available.map(([label],i)=>
   '<label class="export-choice"><input type="checkbox" data-share-field="'+i+'">'+esc(label)+'</label>').join('');
