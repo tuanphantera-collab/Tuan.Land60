@@ -398,7 +398,7 @@ function inventoryDescriptionUpdate(properties) {
 }
 
 async function updateInventoryDescriptions() {
-  if (!user || busy || revision === null || db.descriptionUpdate || !db.properties.length) return;
+  if (!user || busy || db.descriptionUpdate || !db.properties.length) return;
   const {properties, ...result} = inventoryDescriptionUpdate(db.properties);
   db.properties = properties;
   db.descriptionUpdate = result;
