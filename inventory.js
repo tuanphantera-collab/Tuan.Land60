@@ -1138,9 +1138,11 @@ function viewPropertyDescription(index) {
     '<details id="description-album"><summary>Ảnh / Video</summary><div class="toolbar"><button type="button" id="desc-open-album">Mở thư mục ảnh / video</button><button type="button" id="desc-receive-media">Nhận ảnh / video từ Zalo / Facebook</button></div><div id="property-album-preview" class="property-detail-media"></div></details>'+
     '<div class="toolbar property-detail-actions"><button type="button" id="desc-info">Sửa</button>'+
     '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-delete" class="delete-property">Xóa BĐS</button>'+
-    '<button type="button" id="desc-share" class="primary">Chia sẻ</button></div></div>';
+    '<button type="button" id="desc-share">Chia sẻ</button>'+
+    '<button type="button" id="desc-quick-post" class="primary">Đăng nhanh</button></div></div>';
   $('desc-close').onclick = () => dialog.close();
   $('desc-share').onclick = () => switchPropertyDialog(dialog, () => sharePropertyAt(db.properties.findIndex(item => item.id === property.id)));
+  $('desc-quick-post').onclick = () => switchPropertyDialog(dialog, () => sharePropertyAt(db.properties.findIndex(item => item.id === property.id), {quickPost:true}));
   $('desc-open-album').onclick = () => switchPropertyDialog(dialog, () => openPropertyMedia(db.properties.findIndex(item => item.id === property.id)));
   $('desc-info').onclick = () => switchPropertyDialog(dialog, () => editProp(property.id));
   $('desc-delete').onclick = () => {
@@ -1668,28 +1670,32 @@ async function openPropertyMedia(index) {
   dlg.showModal();lock(true);try{await refresh();}catch(e){status.textContent='Chưa truy cập được kho ảnh: '+e.message;}finally{lock(false);}
 }
 
-async function sharePropertyAt(index){
+async function sharePropertyAt(index,{quickPost=false}={}){
+
  if(!user||busy)return;
  const p=db.properties[index];if(!p)return;
  const dlg=$('dlg'),account=user.id;
- const groups=propertyDescriptionSections(p,true);
+ const groups=quickPost?[]:propertyDescriptionSections(p,true);
  const available=groups.flatMap(([, fields])=>fields);
  const choices=groups.map(([group, fields])=>'<section class="share-form-group"><h3>'+esc(group)+'</h3><div class="customer-grid">'+
   fields.map(({key,label,value})=>'<label class="export-choice" data-share-option="'+key+'"><input type="checkbox" data-share-field="'+key+'"'+
     (value?'':' disabled')+'><span>'+esc(label)+
     (!publicShareField(key)?'<small class="muted"> · '+(key==='listingContent'?'Nội dung đã lưu':'Nội bộ')+'</small>':'')+
     (!value?'<small class="muted"> · Chưa nhập</small>':'')+'</span></label>').join('')+'</div></section>').join('');
- dlg.innerHTML='<div class="quick-property-share"><h2>Chia sẻ</h2>'+
-  '<fieldset><legend>Chọn thông tin từ hồ sơ</legend><div class="toolbar">'+
+ const fieldPicker='<fieldset><legend>Chọn thông tin từ hồ sơ</legend><div class="toolbar">'+
   '<button type="button" id="share-fields-all">Chọn tất cả trường đã nhập</button><button type="button" id="share-fields-none">Bỏ chọn</button></div>'+
-  '<div class="share-field-list">'+choices+'</div><p id="share-internal-status" class="muted" role="status" hidden></p></fieldset>'+
-  '<label>Xem trước nội dung<textarea id="share-description" rows="6" placeholder="Chọn thông tin để xem trước"></textarea></label>'+
-  '<details class="share-attachments"><summary>Kèm ảnh / video</summary>'+
-  '<label>Chọn tệp từ thiết bị<input id="share-local" type="file" accept="image/*,video/*" multiple></label><div id="share-local-list"></div>'+
-  '<div id="share-photo" class="share-media-grid"></div></details>'+
-  '<div class="toolbar quick-share-actions"><button class="primary" type="button" id="share-send" disabled>Gởi nhanh</button>'+
-  '<button type="button" id="share-close">Về thông tin BĐS</button></div>'+
-  '<p id="share-status" role="status" class="muted"></p></div>';
+  '<div class="share-field-list">'+choices+'</div><p id="share-internal-status" class="muted" role="status" hidden></p></fieldset>';
+ const localPicker='<label>Chọn tệp từ thiết bị<input id="share-local" type="file" accept="image/*,video/*" multiple></label><div id="share-local-list"></div>';
+ dlg.innerHTML='<div class="quick-property-share"><h2>'+(quickPost?'Đăng nhanh':'Chia sẻ')+'</h2>'+
+  (quickPost?'<p class="muted">Rà lại bài và chọn ảnh/video quảng cáo. Nếu ứng dụng không nhận phần chữ, dùng nút Sao chép bài rồi dán vào bài đăng.</p>':fieldPicker)+
+  '<label>'+(quickPost?'Bài mô tả đã lưu':'Xem trước nội dung')+
+  '<textarea id="share-description" rows="6" placeholder="'+(quickPost?'Hồ sơ chưa có bài mô tả. Bạn có thể nhập nội dung cho lần đăng này.':'Chọn thông tin để xem trước')+'"></textarea></label>'+
+  '<details class="share-attachments"'+(quickPost?' open':'')+'><summary>'+(quickPost?'Chọn ảnh/video trong kho':'Kèm ảnh / video')+'</summary>'+
+  (quickPost?'':localPicker)+'<div id="share-photo" class="share-media-grid"></div></details>'+
+  '<p id="share-status" role="status" class="muted"></p>'+
+  '<div class="toolbar quick-share-actions"><button class="primary" type="button" id="share-send" disabled>'+(quickPost?'Mở bảng chia sẻ':'Gởi nhanh')+'</button>'+
+  (quickPost?'<button type="button" id="share-copy">Sao chép bài</button>':'')+
+  '<button type="button" id="share-close">Về thông tin BĐS</button></div></div>';
  const photo=$('share-photo'),send=$('share-send'),status=$('share-status'),desc=$('share-description');
  const options=Array.from(dlg.querySelectorAll('[data-share-option]'));
  const checks=new Map(options.map(row=>[row.dataset.shareOption,row.querySelector('input')]));
@@ -1704,7 +1710,11 @@ async function sharePropertyAt(index){
  };
  let entries=[],files=[],localFiles=[],generation=0,closed=false,preparing=false,mediaError='';
  const content=()=>desc.value.trim();
- const updateActions=()=>{send.disabled=preparing||!!mediaError||(!content()&&!files.length);};
+ const copy=$('share-copy');
+ const updateActions=()=>{
+  send.disabled=preparing||!!mediaError||(!content()&&!files.length);
+  if(copy)copy.disabled=!content();
+ };
  const note=$('share-internal-status');
  const updateInternalNote=()=>{
   const count=getFields().filter(({key})=>!publicShareField(key)&&key!=='listingContent').length;
@@ -1721,12 +1731,28 @@ async function sharePropertyAt(index){
   for(const check of checks.values())check.checked=on&&!check.disabled;
   refreshContent();
  };
- $('share-fields-none').onclick=()=>chooseFields(false);
- $('share-fields-all').onclick=()=>chooseFields(true);
  desc.oninput=updateActions;
- refreshContent();
+ if(quickPost){
+  desc.value=String(p.listingContent??p.summary??'');
+  copy.onclick=async()=>{
+   try{
+    await navigator.clipboard.writeText(content());
+    if(active())status.textContent='Đã sao chép bài. Bạn có thể dán vào Zalo hoặc Facebook.';
+   }catch{
+    if(!active())return;
+    desc.focus();
+    desc.select();
+    status.textContent='Nội dung đã được chọn. Chạm giữ rồi bấm Sao chép.';
+   }
+  };
+  updateActions();
+ }else{
+  $('share-fields-none').onclick=()=>chooseFields(false);
+  $('share-fields-all').onclick=()=>chooseFields(true);
+  refreshContent();
+ }
 
- const storage=client.storage.from('property-media'),root=account+'/'+p.id+'/marketing';
+ const storage=client.storage.from(mediaBucket),root=account+'/'+p.id+'/marketing';
  const active=()=>!closed&&photo.isConnected&&user?.id===account;
  $('share-close').onclick=()=>{
   switchPropertyDialog(dlg,()=>viewPropertyDescription(db.properties.findIndex(item=>item.id===p.id)));
@@ -1779,7 +1805,8 @@ async function sharePropertyAt(index){
    list.append(row);
   });
  }
- $('share-local').onchange=e=>{
+ const localInput=$('share-local');
+ if(localInput)localInput.onchange=e=>{
   localFiles.push(...Array.from(e.target.files).filter(f=>/^(image|video)\//.test(f.type)));
   e.target.value='';
   showLocal();prepare();
@@ -1796,15 +1823,23 @@ async function sharePropertyAt(index){
    status.textContent=files.length?'Trình duyệt này không mở được bảng chia sẻ tệp.':'Trình duyệt này không mở được bảng chia sẻ. Bạn có thể chép phần văn bản đang được chọn.';
    return;
   }
+  if(quickPost&&files.length&&text&&!navigator.canShare?.(payload)&&navigator.canShare?.({files})){
+   delete payload.text;
+  }
   if(files.length&&!navigator.canShare?.(payload)){
    status.textContent='Thiết bị không hỗ trợ chia sẻ các tệp đã chọn. Bỏ tệp hoặc chọn tệp khác.';
    return;
   }
-  try{await navigator.share(payload);status.textContent='Đã chuyển sang bảng chia sẻ của thiết bị.';}
-  catch(error){if(error.name!=='AbortError')status.textContent='Chưa chia sẻ được nội dung. Thử lại.';}
+  try{
+   await navigator.share(payload);
+   if(active())status.textContent=quickPost?'Kiểm tra bài trong Zalo hoặc Facebook trước khi bấm Đăng.':'Đã chuyển sang bảng chia sẻ của thiết bị.';
+  }catch(error){
+   if(active()&&error.name!=='AbortError')status.textContent='Chưa chia sẻ được nội dung. Thử lại.';
+  }
  };
 
  dlg.showModal();
+ photo.textContent='Đang tải ảnh / video…';
  try {
   if(!/^[a-zA-Z0-9_-]+$/.test(p.id))throw Error('Mã nội bộ không hợp lệ');
   for(let offset=0;active();offset+=100){
@@ -1833,6 +1868,7 @@ async function sharePropertyAt(index){
      if(!active())return;
      if(signed.data?.signedUrl)img.src=signed.data.signedUrl;
     }
+    if(!entries.length)photo.replaceChildren();
     photo.append(label);
     entries.push({file:f,mime:mediaType,check});
     check.onchange=prepare;
@@ -1841,7 +1877,11 @@ async function sharePropertyAt(index){
   }
   if(active()&&!entries.length)photo.textContent='Album chưa có ảnh hoặc video quảng cáo.';
  }catch(e){
-  if(active()){status.textContent='Không tải được album: '+e.message;updateActions();}
+  if(active()){
+   if(!entries.length)photo.textContent='Chưa tải được ảnh / video.';
+   status.textContent='Không tải được album: '+e.message;
+   updateActions();
+  }
  }
 }
 
