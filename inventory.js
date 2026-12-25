@@ -266,33 +266,64 @@ function setupPropertyCodeWarning(form, editorId) {
   return showDuplicateWarning;
 }
 
-function setupNeighborhoodSuggestions(form) {
-  const input = form.elements.namedItem('neighborhood');
-  const list = form.querySelector('.property-neighborhood-suggestions');
+function setupSavedNameSuggestions(input, list, key, normalize, onInput, showOnFocus = false) {
   const names = new Map();
   for (const property of db.properties) {
-    const name = String(property.neighborhood ?? '').trim();
-    if (name && !names.has(lookupKey(name))) names.set(lookupKey(name), name);
+    const name = String(property[key] ?? '').trim();
+    const normalized = normalize(name);
+    if (normalized && !names.has(normalized)) names.set(normalized, name);
   }
-  function showSuggestions() {
-    const query = lookupKey(input.value);
+
+  function hide() {
     list.replaceChildren();
-    for (const [key, name] of [...names].filter(([key]) => key !== query && key.includes(query)).slice(0, 6)) {
+    list.hidden = true;
+  }
+
+  function show() {
+    const query = normalize(input.value);
+    hide();
+    if (!showOnFocus && !query) return;
+    for (const [normalized, name] of names) {
+      if (!normalized.includes(query) || (normalized === query && name === input.value.trim())) continue;
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = name;
       button.onclick = () => {
         input.value = name;
         input.focus();
-        list.replaceChildren();
-        list.hidden = true;
+        hide();
+        onInput(name);
       };
       list.append(button);
+      if (list.childElementCount === 6) break;
     }
     list.hidden = !list.childElementCount;
   }
-  input.addEventListener('focus', showSuggestions);
-  input.addEventListener('input', showSuggestions);
+
+  input.addEventListener('focus', show);
+  input.addEventListener('input', () => {
+    onInput(input.value);
+    show();
+  });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !list.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      hide();
+    }
+  });
+}
+
+function setupNeighborhoodSuggestions(form) {
+  setupSavedNameSuggestions(form.elements.namedItem('neighborhood'), form.querySelector('.property-neighborhood-suggestions'),
+    'neighborhood', normalizeInventoryNeighborhood, () => {}, true);
+}
+
+function setupQuickInventorySuggestions() {
+  setupSavedNameSuggestions($('quick-neighborhood'), $('quick-neighborhood-options'), 'neighborhood',
+    normalizeInventoryNeighborhood, value => { neighborhoodFilter = value; rows(); });
+  setupSavedNameSuggestions($('quick-street'), $('quick-street-options'), 'street',
+    normalizeInventoryStreet, value => { streetFilter = value; rows(); });
 }
 
 const supportedPropertyMedia = /^(image\/(jpeg|png|webp|gif|heic|heif|avif)|video\/(mp4|quicktime|webm|x-m4v))$/i;
@@ -762,12 +793,17 @@ function applyZaloOwnerContact(form) {
   showOwnerContact(form, name, phone);
 }
 
+function normalizeInventoryNeighborhood(value) {
+  return lookupKey(value).replace(/\s+/g, ' ').replace(/\bkhu dan cu\b/g, 'kdc');
+}
+
+function normalizeInventoryStreet(value) {
+  return lookupKey(value).replace(/\s+/g, ' ').replace(/^(?:truc )?duong\s+/, '');
+}
+
 function quickInventoryLocationMatch(property, neighborhood, street) {
-  const normalize = value => lookupKey(value).replace(/\s+/g, ' ');
-  const normalizeNeighborhood = value => normalize(value).replace(/\bkhu dan cu\b/g, 'kdc');
-  const normalizeStreet = value => normalize(value).replace(/^(?:truc )?duong\s+/, '');
-  return normalizeNeighborhood(property.neighborhood).includes(normalizeNeighborhood(neighborhood))
-    && normalizeStreet(property.street).includes(normalizeStreet(street));
+  return normalizeInventoryNeighborhood(property.neighborhood).includes(normalizeInventoryNeighborhood(neighborhood))
+    && normalizeInventoryStreet(property.street).includes(normalizeInventoryStreet(street));
 }
 
 function searchProperty(property, query) {
