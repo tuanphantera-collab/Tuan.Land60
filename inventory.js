@@ -1082,7 +1082,8 @@ function propertyCard(property, index, duplicates, inDescription = false) {
   return '<div class="inventory-product-card"><div class="inventory-product-cover">'+thumb+
     inventoryCodeCell(property.propertyCode,duplicates)+'</div><div class="inventory-product-info"><strong class="inventory-product-price">'+esc(price)+'</strong>'+
     '<span>Loại SP <b>'+esc(type)+'</b></span><span>Xã/Phường <b>'+esc(ward)+'</b></span>'+
-    (inDescription ? '' : '<button type="button" onclick="viewPropertyDescription('+index+')">Mô tả chi tiết</button>')+
+    (inDescription ? '' : '<div class="inventory-product-actions"><button type="button" onclick="viewPropertyDescription('+index+')">Mô tả chi tiết</button>'+
+      '<button type="button" onclick="sharePropertyAt('+index+')">Gởi khách/Đăng tin</button></div>')+
     '</div></div>';
 }
 
@@ -1095,7 +1096,7 @@ function inventoryProductRows() {
   return '<div class="inventory-product-list">'+items.map(({p,index}) => propertyCard(p,index,duplicates)).join('')+'</div>';
 }
 
-function propertyDescriptionSections(property) {
+function propertyDescriptionSections(property, allFields = false) {
   const location = savedLocation(property);
   const layout = propertyLayoutChoices.filter(([name]) => property.layoutOptions?.includes(name))
     .map(([, label]) => label).join(', ');
@@ -1112,6 +1113,12 @@ function propertyDescriptionSections(property) {
     listingContent: property.listingContent ?? property.summary,
     landUse: propertyLandUseChoice(property.landUse) || property.landUse,
   };
+  if (allFields) {
+    return propertyFormSections().map(([title, fields]) => [title, fields.flatMap(([key, label]) =>
+      key === 'layoutFeatures'
+        ? propertyLayoutChoices.map(([name, text]) => ({key:name, label:text, value:property.layoutOptions?.includes(name) ? text : ''}))
+        : [{key, label, value:String(values[key] ?? '').trim()}])]);
+  }
   const address = [values.neighborhood, values.street, values.ward, values.province];
   const known = new Set([...address, uniquePropertyText(address).join(', ')].map(propertyTextKey));
   for (const key of ['publicLocation', 'publicAmenities', 'sellingPoints']) {
@@ -1173,8 +1180,48 @@ function customerFields(property) {
     fields.filter(({key}) => customerPropertyKeys.has(key)).map(({label, value}) => [label, value]));
 }
 
-function composeCustomerPropertyText(fields, description) {
-  return [...fields.map(([label, value]) => label + ': ' + value), description.trim()].filter(Boolean).join('\n\n');
+const publicShareField = key => customerPropertyKeys.has(key) || propertyLayoutChoices.some(([name]) => name === key);
+
+function buildPropertyListingPost(fields, saleStatus) {
+  const values = new Map(fields.filter(({value}) => value).map(({key, value}) => [key, value]));
+  if (!values.size) return '';
+  const value = key => values.get(key) || '';
+  const part = (label, text) => text ? label+': '+text : '';
+  const measure = (key, unit) => value(key) ? value(key)+' '+unit : '';
+  const location = uniquePropertyText(['neighborhood','street','ward','province'].map(value));
+  const positionText = uniquePropertyText([value('publicLocation')], [...location, location.join(', ')]);
+  const extras = new Set(uniquePropertyText([value('publicAmenities'),value('sellingPoints')], [...location,location.join(', '),...positionText]));
+  const takeExtra = key => extras.delete(value(key)) ? value(key) : '';
+  const category = value('type');
+  const headline = category ? (saleStatus === 'Đang bán' ? 'Bán ' : '')+category.toLocaleLowerCase('vi') : '';
+  const work = uniquePropertyText(propertyLayoutChoices.map(([name]) => value(name))).join(', ');
+  const facts = [
+    part('Vị trí', [...location,...positionText].join(' · ')),
+    part('Diện tích đất', measure('landArea','m²')),
+    part('Chiều ngang', measure('width','m')),
+    part('Diện tích sàn', measure('floorArea','m²')),
+    part('Hướng', value('direction')),
+    part('Kết cấu', value('structure')),
+    part('Tình trạng', value('condition')),
+    part('Công năng', work),
+    part('Số phòng ngủ', value('bedrooms')),
+    part('Số WC', value('bathrooms')),
+    part('Nội thất', value('furnishing')),
+    part('Đường trước nhà', uniquePropertyText([value('roadAccess'),measure('roadWidth','m'),value('roadConnection')]).join(' · ')),
+    part('Pháp lý', uniquePropertyText([value('legal'),value('landUse')]).join(' · ')),
+    part('Hoàn công nhà', value('constructionCompletion')),
+    part('Tiện ích và kết nối giao thông', takeExtra('publicAmenities')),
+    part('Điểm mạnh đặc biệt', takeExtra('sellingPoints')),
+    part('Giá bán', value('priceVnd')),
+    part('Thương lượng', value('negotiable')),
+    part('Hỗ trợ vay ngân hàng', value('bankSupport')),
+    part('Giao dịch', value('status')),
+    ...fields.filter(({key}) => !publicShareField(key) && key !== 'listingContent').map(({label,value}) => part(label,value)),
+  ].filter(Boolean);
+  const body = [headline && headline.toLocaleUpperCase('vi'), facts.join('\n')].filter(Boolean).join('\n\n');
+  const article = value('listingContent').replace(new RegExp('(?:^|\\n)Liên hệ:\\s*'+publicPropertyContact.replace(/[.]/g,'\\.')+'\\s*$', 'u'),'').trim();
+  const articleSection = article && propertyTextKey(article) !== propertyTextKey(body) ? article : '';
+  return [body, articleSection, 'Liên hệ: '+publicPropertyContact].filter(Boolean).join('\n\n');
 }
 
 function inventorySummary(p) {
@@ -1334,48 +1381,109 @@ async function sharePropertyAt(index,quickPost=false,fromDescription=false){
  if(!user||busy)return;
  const p=db.properties[index];if(!p)return;
  const dlg=$('dlg'),account=user.id;
- const article=p.listingContent??p.summary??'';
- const available=quickPost?[]:customerFields(p);
- const choiceFields=available.map(([label],i)=>
-  '<label class="export-choice"><input type="checkbox" data-share-field="'+i+'">'+esc(label)+'</label>').join('');
- const choices=quickPost
-  ? '<label>Giá bán<input id="share-price" readonly value="'+esc(formatVnd(propertyPriceVnd(p)))+'"></label><label>Bài viết mô tả<textarea id="share-description" rows="7">'+esc(article)+'</textarea></label>'
-  : '<fieldset><legend>Chọn trường thông tin gởi khách</legend><div class="customer-grid share-field-list">'+
-    choiceFields+(article.trim()?'<label class="export-choice"><input type="checkbox" id="share-article">Kèm bài viết mô tả</label>':'')+
-    (!available.length&&!article.trim()?'<span>Hồ sơ chưa có nội dung để chọn.</span>':'')+
-    '</div></fieldset><label>Xem trước nội dung gởi khách<textarea id="share-description" rows="7" readonly placeholder="Chọn thông tin muốn gởi ở trên"></textarea></label>';
- dlg.innerHTML='<h2>Gởi thông tin cho khách</h2>'+choices+
- '<fieldset><legend>Album ảnh thực tế BĐS</legend><div class="toolbar"><button id="share-all">Chọn tất cả</button><button id="share-none">Bỏ chọn</button></div><div id="share-photo" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px"></div></fieldset><label>Thêm ảnh từ máy tính / điện thoại<input id="share-local" type="file" accept="image/*" multiple></label><div id="share-local-list"></div><p class="muted">Ảnh từ thiết bị chỉ dùng cho lượt gửi này, không tự lưu vào kho. Chỉ ảnh quảng cáo. Kiểm tra nội dung và ảnh trước khi gửi.</p><div class="toolbar"><button class="primary" id="share-send" disabled>Gửi nội dung + ảnh</button><button id="share-text-only">Gửi riêng nội dung</button><button id="share-copy">Copy bài viết</button><button id="share-images-only" disabled>Gửi ảnh đã chọn</button><button id="share-copy-image" disabled>Copy ảnh đầu tiên</button><button id="share-card" disabled>Tạo ảnh thông tin BĐS</button><button id="share-card-download" hidden>Tải ảnh thông tin</button><button id="share-download" disabled>Tải bộ ảnh đã chọn</button><button id="share-close">'+(fromDescription?'Về mô tả':'Đóng')+'</button></div><p id="share-status" role="status">Đang tải album...</p>';
+ const groups=propertyDescriptionSections(p,true);
+ const available=groups.flatMap(([, fields])=>fields);
+ const choices=groups.map(([group, fields])=>'<section class="share-form-group"><h3>'+esc(group)+'</h3><div class="customer-grid">'+
+  fields.map(({key,label,value})=>'<label class="export-choice" data-share-option="'+key+'"><input type="checkbox" data-share-field="'+key+'"'+
+    (value?'':' disabled')+'><span>'+esc(label)+
+    (!publicShareField(key)?'<small class="muted"> · '+(key==='listingContent'?'Nội dung đã lưu':'Nội bộ')+'</small>':'')+
+    (!value?'<small class="muted"> · Chưa nhập</small>':'')+'</span></label>').join('')+'</div></section>').join('');
+ dlg.innerHTML='<h2>Gởi khách/Đăng tin</h2><div class="toolbar"><button type="button" id="share-mode-customer">Gởi khách</button>'+
+  '<button type="button" id="share-mode-post">Đăng tin nhanh</button></div>'+
+  '<fieldset><legend>Trường thông tin từ mẫu nhập kho</legend><div class="toolbar">'+
+  '<button type="button" id="share-fields-all">Chọn tất cả trường đã nhập</button><button type="button" id="share-fields-none">Bỏ chọn trường</button></div>'+
+  '<div class="share-field-list">'+choices+'</div><p id="share-internal-status" class="muted" role="status" hidden></p></fieldset>'+
+  '<div class="toolbar"><button type="button" id="share-build">Tạo bài theo mẫu Tuấn Phan</button></div>'+
+  '<label>Bản nháp bài viết<textarea id="share-description" rows="9" placeholder="Chọn trường để soạn bài"></textarea></label>'+
+  '<p class="muted">Bạn có thể sửa bản nháp trước khi sao chép. Khi đổi các trường đã chọn, app sẽ tạo lại nội dung.</p>'+
+ '<fieldset><legend>Ảnh / Video BĐS</legend><div class="toolbar"><button id="share-all">Chọn tất cả</button><button id="share-none">Bỏ chọn</button></div><div id="share-photo" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px"></div></fieldset><label>Thêm ảnh hoặc video từ thiết bị<input id="share-local" type="file" accept="image/*,video/*" multiple></label><div id="share-local-list"></div><p class="muted">Ảnh và video từ thiết bị chỉ dùng cho lượt gởi này. Kiểm tra nội dung và tệp trước khi chia sẻ.</p><div class="toolbar"><button class="primary" id="share-send" disabled>Gởi nội dung + tệp</button><button id="share-text-only">Gửi riêng nội dung</button><button id="share-copy">Copy bài viết</button><button id="share-images-only" disabled>Gởi tệp đã chọn</button><button id="share-copy-image" disabled>Copy ảnh đầu tiên</button><button id="share-card" disabled>Tạo ảnh thông tin BĐS</button><button id="share-card-download" hidden>Tải ảnh thông tin</button><button id="share-download" disabled>Tải tệp đã chọn</button><button id="share-close">'+(fromDescription?'Về mô tả':'Đóng')+'</button></div><p id="share-status" role="status">Đang tải album…</p>';
  const photo=$('share-photo'),send=$('share-send'),status=$('share-status'),down=$('share-download'),desc=$('share-description');
  const copy=$('share-copy'),textOnly=$('share-text-only');
  let entries=[],files=[],localFiles=[],generation=0,closed=false,cardBlob=null;
  const imagesOnly=$('share-images-only'),copyImage=$('share-copy-image'),card=$('share-card'),cardDown=$('share-card-download');
- if(quickPost){dlg.querySelector('h2').textContent='Đăng tin nhanh · Facebook / Zalo';send.textContent='Chia sẻ để đăng tin';imagesOnly.hidden=true;card.hidden=true;copyImage.hidden=true;status.textContent='Chọn ảnh và kiểm tra bài viết trước khi chia sẻ.';}
- else send.textContent='Gởi nội dung + ảnh';
- const checks=Array.from(dlg.querySelectorAll('[data-share-field]'));
- const articleCheck=$('share-article');
- const content=()=>quickPost
-  ? [$('share-price').value?'Giá bán: '+$('share-price').value:'',desc.value.trim()].filter(Boolean).join('\n\n')
-  : desc.value;
+ const customerMode=$('share-mode-customer'),postMode=$('share-mode-post');
+ const groupsInDialog=[...dlg.querySelectorAll('.share-form-group')];
+ const options=Array.from(dlg.querySelectorAll('[data-share-option]'));
+ const checks=new Map(options.map(row=>[row.dataset.shareOption,row.querySelector('input')]));
+ const publicDefaults=new Set(available.filter(({key,value})=>value&&publicShareField(key)).map(({key})=>key));
+ const getFields=()=>available.filter(({key})=>checks.get(key).checked&&(!quickPost||publicShareField(key)));
+ const savedArticle=available.find(({key})=>key==='listingContent')?.value;
+ const generatedArticle=savedArticle&&savedArticle===buildPropertySocialDraft(p);
+ const postText=fields=>{
+  const included=new Set(fields.map(({key})=>key));
+  const repeatsTemplate=generatedArticle&&publicDefaults.size>0&&[...publicDefaults].every(key=>included.has(key));
+  return buildPropertyListingPost(repeatsTemplate?fields.filter(({key})=>key!=='listingContent'):fields,p.status);
+ };
+ const modes={
+  customer:{keys:new Set(),text:''},
+  post:{keys:new Set(publicDefaults),text:postText(available.filter(({key})=>publicDefaults.has(key)))},
+ };
+ const content=()=>desc.value.trim();
  const updateActions=()=>{
-  if(quickPost)return;
   const hasText=!!content();
+  const imageSelected=files.some(file=>file.type.startsWith('image/'));
   textOnly.disabled=copy.disabled=!hasText;
   send.disabled=!navigator.share||!hasText||!files.length;
-  card.disabled=!hasText||!files.length;
+  card.disabled=!hasText||!imageSelected;
+  copyImage.disabled=!imageSelected;
  };
  let cardRevision=0;
- const refreshContent=()=>{
-  desc.value=composeCustomerPropertyText(available.filter((_,i)=>checks[i].checked),articleCheck?.checked?article:'');
+ const refreshActions=()=>{
   cardRevision++;
   cardBlob=null;
   cardDown.hidden=true;
   updateActions();
  };
- if(!quickPost){
-  for(const check of [...checks,...(articleCheck?[articleCheck]:[])])check.onchange=refreshContent;
+ const note=$('share-internal-status');
+ const updateInternalNote=()=>{
+  const count=getFields().filter(({key})=>!publicShareField(key)&&key!=='listingContent').length;
+  note.hidden=!count;
+  note.textContent=count?'Bản nháp có '+count+' trường nội bộ đã chọn.':'';
+ };
+ const refreshContent=()=>{
+  desc.value=postText(getFields());
+  updateInternalNote();
+  refreshActions();
+ };
+ const setMode=isPost=>{
+  quickPost=isPost;
+  customerMode.setAttribute('aria-pressed',String(!isPost));
+  postMode.setAttribute('aria-pressed',String(isPost));
+  const current=isPost?modes.post:modes.customer;
+  for(const row of options){
+   const key=row.dataset.shareOption;
+   row.hidden=isPost&&!publicShareField(key);
+   checks.get(key).checked=!row.hidden&&current.keys.has(key);
+  }
+  for(const group of groupsInDialog)group.hidden=!group.querySelector('[data-share-option]:not([hidden])');
+  desc.value=current.text;
+  send.textContent=isPost?'Chia sẻ để đăng tin':'Gởi nội dung + tệp';
+  imagesOnly.hidden=card.hidden=copyImage.hidden=isPost;
+  updateInternalNote();
+  refreshActions();
+ };
+ const switchMode=isPost=>{
+  if(quickPost===isPost)return;
+  const current=quickPost?modes.post:modes.customer;
+  current.keys=new Set(getFields().map(({key})=>key));
+  current.text=content();
+  setMode(isPost);
+ };
+ customerMode.onclick=()=>switchMode(false);
+ postMode.onclick=()=>switchMode(true);
+ for(const check of checks.values())check.onchange=refreshContent;
+ const chooseFields=predicate=>{
+  for(const [key,check] of checks)check.checked=!check.disabled&&predicate(key);
   refreshContent();
- }
+ };
+ $('share-fields-none').onclick=()=>chooseFields(()=>false);
+ $('share-fields-all').onclick=()=>chooseFields(key=>!quickPost||publicShareField(key));
+ $('share-build').onclick=()=>{
+  if(!getFields().length){chooseFields(key=>publicDefaults.has(key));return;}
+  refreshContent();
+ };
+ desc.oninput=refreshActions;
+ setMode(quickPost);
  const storage=client.storage.from('property-media'),root=account+'/'+p.id+'/marketing';
  const active=()=>!closed&&photo.isConnected&&user?.id===account;
  $('share-close').onclick=()=>{
@@ -1386,24 +1494,25 @@ async function sharePropertyAt(index,quickPost=false,fromDescription=false){
   });
  };
  dlg.addEventListener('close',()=>{closed=true;generation++},{once:true});
- async function prepare(){const g=++generation;files=[];send.disabled=down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=true;cardBlob=null;cardDown.hidden=true;const selected=entries.filter(e=>e.check.checked);if(selected.length+localFiles.length>30){status.textContent='Chọn tối đa 30 ảnh mỗi lượt.';return}status.textContent='Đang chuẩn bị '+selected.length+' ảnh...';try{let total=localFiles.reduce((n,f)=>n+f.size,0);if(total>80*1024*1024)throw Error('Tổng ảnh vượt 80 MB');const result=[];for(const e of selected){if(!active()||g!==generation)return;const {data,error}=await storage.download(root+'/'+e.name);if(error)throw error;total+=data.size;if(total>80*1024*1024)throw Error('Tổng ảnh vượt 80 MB; chọn ít ảnh hơn.');result.push(new File([data],e.name.replace(/^[a-f0-9-]+__/i,''),{type:data.type||e.mime||'image/jpeg'}))}if(!active()||g!==generation)return;files=[...result,...localFiles];down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=!files.length;send.disabled=!navigator.share;updateActions();status.textContent='Đã chọn '+files.length+' ảnh. '+(navigator.share?'Chọn ứng dụng trong bảng chia sẻ của thiết bị.':'Dùng Copy nội dung và Tải ảnh để gửi qua ứng dụng của mày.')}catch(e){if(active()&&g===generation)status.textContent=e.message}}
+ async function prepare(){const g=++generation;files=[];send.disabled=down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=true;cardBlob=null;cardDown.hidden=true;const selected=entries.filter(e=>e.check.checked);if(selected.length+localFiles.length>30){status.textContent='Chọn tối đa 30 tệp mỗi lượt.';return}status.textContent='Đang chuẩn bị '+selected.length+' tệp...';try{let total=localFiles.reduce((n,f)=>n+f.size,0);if(total>80*1024*1024)throw Error('Tổng tệp vượt 80 MB');const result=[];for(const e of selected){if(!active()||g!==generation)return;const {data,error}=await storage.download(root+'/'+e.name);if(error)throw error;total+=data.size;if(total>80*1024*1024)throw Error('Tổng tệp vượt 80 MB; chọn ít tệp hơn.');result.push(new File([data],e.name.replace(/^[a-f0-9-]+__/i,''),{type:/^(image|video)\//.test(data.type)?data.type:e.mime}))}if(!active()||g!==generation)return;files=[...result,...localFiles];down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=!files.length;send.disabled=!navigator.share;updateActions();status.textContent='Đã chọn '+files.length+' tệp. '+(navigator.share?'Chọn ứng dụng trong bảng chia sẻ của thiết bị.':'Dùng Copy nội dung và Tải ảnh để gửi qua ứng dụng của mày.')}catch(e){if(active()&&g===generation)status.textContent=e.message}}
  $('share-all').onclick=()=>{entries.forEach(e=>e.check.checked=true);prepare()};$('share-none').onclick=()=>{entries.forEach(e=>e.check.checked=false);localFiles=[];$('share-local').value='';showLocal();prepare()};
- copy.onclick=async()=>{try{await navigator.clipboard.writeText(content());status.textContent='Đã sao chép nội dung.'}catch{if(!quickPost){desc.focus();desc.select();}status.textContent='Không sao chép tự động được.'}};
+ copy.onclick=async()=>{try{await navigator.clipboard.writeText(content());status.textContent='Đã sao chép nội dung.'}catch{desc.focus();desc.select();status.textContent='Chọn Sao chép trên thiết bị để lấy nội dung.'}};
  function showLocal(){const list=$('share-local-list');list.replaceChildren();localFiles.forEach((f,i)=>{const row=document.createElement('div');row.className='toolbar';const name=document.createElement('span');name.textContent=f.name;const del=document.createElement('button');del.textContent='Bỏ ảnh';del.onclick=()=>{localFiles.splice(i,1);showLocal();prepare()};row.append(name,del);list.append(row)})}
- $('share-local').onchange=e=>{localFiles.push(...Array.from(e.target.files).filter(f=>f.type.startsWith('image/')));e.target.value='';showLocal();prepare()};
+ $('share-local').onchange=e=>{localFiles.push(...Array.from(e.target.files).filter(f=>/^(image|video)\//.test(f.type)));e.target.value='';showLocal();prepare()};
  $('share-text-only').onclick=async()=>{try{if(!navigator.share)throw Error('Thiết bị không hỗ trợ chia sẻ. Dùng Copy bài viết.');await navigator.share({text:content()});status.textContent='Đã chuyển nội dung sang ứng dụng chia sẻ. Kiểm tra tin nhắn.'}catch(e){if(e.name!=='AbortError')status.textContent=e.message}};
- send.onclick=async()=>{if(!confirm('Đã kiểm tra ảnh và nội dung trước khi gửi?'))return;const payload={text:content()};if(files.length){payload.files=files;if(!navigator.canShare?.(payload)){status.textContent='Thiết bị không hỗ trợ gửi chung ảnh và nội dung. Dùng Gửi riêng nội dung và Gửi ảnh đã chọn.';return}}try{await navigator.share(payload);status.textContent='Đã chuyển sang ứng dụng chia sẻ. Nếu chỉ nhận ảnh, bấm Gửi riêng nội dung hoặc Copy bài viết.'}catch(e){if(e.name!=='AbortError')status.textContent='Chưa xác nhận được kết quả. Kiểm tra tin nhắn trước khi gửi lại.'}};
- imagesOnly.onclick=async()=>{if(!files.length)return;if(!navigator.share||!navigator.canShare?.({files})){status.textContent='Thiết bị không hỗ trợ gửi ảnh trực tiếp. Dùng Tải bộ ảnh đã chọn hoặc Copy ảnh đầu tiên.';return}try{await navigator.share({files})}catch(e){if(e.name!=='AbortError')status.textContent='Không gửi được ảnh. Dùng Tải bộ ảnh đã chọn.'}};
- down.onclick=()=>{if(!confirm('Tải '+files.length+' ảnh đã chọn?'))return;for(const file of files)downloadFile([file],file.type,file.name)};
+ send.onclick=async()=>{if(!confirm('Đã kiểm tra ảnh và nội dung trước khi gửi?'))return;const payload={text:content()};if(files.length){payload.files=files;if(!navigator.canShare?.(payload)){status.textContent='Thiết bị không hỗ trợ gửi chung ảnh và nội dung. Dùng Gửi riêng nội dung và Gởi tệp đã chọn.';return}}try{await navigator.share(payload);status.textContent='Đã chuyển sang ứng dụng chia sẻ. Nếu chỉ nhận ảnh, bấm Gửi riêng nội dung hoặc Copy bài viết.'}catch(e){if(e.name!=='AbortError')status.textContent='Chưa xác nhận được kết quả. Kiểm tra tin nhắn trước khi gửi lại.'}};
+ imagesOnly.onclick=async()=>{if(!files.length)return;if(!navigator.share||!navigator.canShare?.({files})){status.textContent='Thiết bị không hỗ trợ gởi tệp trực tiếp. Dùng Tải tệp đã chọn hoặc Copy ảnh đầu tiên.';return}try{await navigator.share({files})}catch(e){if(e.name!=='AbortError')status.textContent='Không gởi được tệp. Dùng Tải tệp đã chọn.'}};
+ down.onclick=()=>{if(!confirm('Tải '+files.length+' tệp đã chọn?'))return;for(const file of files)downloadFile([file],file.type,file.name)};
 
  async function imageCanvas(file){const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,1800/Math.max(bitmap.width,bitmap.height));const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(bitmap.width*scale));cv.height=Math.max(1,Math.round(bitmap.height*scale));cv.getContext('2d').drawImage(bitmap,0,0,cv.width,cv.height);return cv}finally{bitmap.close()}}
  const png=cv=>new Promise((resolve,reject)=>cv.toBlob(b=>b?resolve(b):reject(Error('Không tạo được ảnh')),'image/png'));
- copyImage.onclick=async()=>{if(!files.length)return;try{if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error('Trình duyệt không hỗ trợ copy ảnh');const blob=imageCanvas(files[0]).then(png);await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);status.textContent='Đã copy ảnh đầu tiên. Dán Ctrl+V vào cửa sổ chat.'}catch(e){status.textContent=e.message+'. Dùng tải bộ ảnh.'}};
+ copyImage.onclick=async()=>{const image=files.find(file=>file.type.startsWith('image/'));if(!image)return;try{if(!navigator.clipboard?.write||!window.ClipboardItem)throw Error('Trình duyệt không hỗ trợ copy ảnh');const blob=imageCanvas(image).then(png);await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);status.textContent='Đã copy ảnh đầu tiên. Dán Ctrl+V vào cửa sổ chat.'}catch(e){status.textContent=e.message+'. Dùng tải bộ ảnh.'}};
  card.onclick=async()=>{
   const current=content(),g=generation,revision=cardRevision;
-  if(!files.length||!current)return;
+  const selectedImage=files.find(file=>file.type.startsWith('image/'));
+  if(!selectedImage||!current)return;
   try{
-   const image=await imageCanvas(files[0]);
+   const image=await imageCanvas(selectedImage);
    if(!active()||g!==generation||revision!==cardRevision)return;
    const cv=document.createElement('canvas');
    cv.width=1080;
@@ -1439,7 +1548,42 @@ async function sharePropertyAt(index,quickPost=false,fromDescription=false){
  cardDown.onclick=()=>{if(cardBlob)downloadFile([cardBlob],'image/png','Thong-tin-BDS.png')};
 
  dlg.showModal();
- try{if(!/^[a-zA-Z0-9_-]+$/.test(p.id))throw Error('Mã nội bộ không hợp lệ');let offset=0;while(active()){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!active())return;for(const f of data||[]){if(!f.id||!(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)))continue;const label=document.createElement('label'),check=document.createElement('input'),img=document.createElement('img');check.type='checkbox';check.checked=false;img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:90px;object-fit:cover;border-radius:8px';label.append(img,check,document.createTextNode((p.coverImage?f.name===p.coverImage:entries.length===0)?'Ảnh đại diện':'Chọn ảnh'));photo.append(label);entries.push({name:f.name,mime:f.metadata?.mimetype,check});check.onchange=prepare;const signed=await storage.createSignedUrl(root+'/'+f.name,600);if(active()&&signed.data?.signedUrl)img.src=signed.data.signedUrl}if(!data||data.length<100)break;offset+=100}if(active())await prepare()}catch(e){if(active()){status.textContent='Không tải được album: '+e.message;send.disabled=!navigator.share;updateActions()}}
+ try {
+  if(!/^[a-zA-Z0-9_-]+$/.test(p.id))throw Error('Mã nội bộ không hợp lệ');
+  for(let offset=0;active();offset+=100){
+   const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});
+   if(error)throw error;
+   if(!active())return;
+   for(const f of data||[]){
+    if(!f.id)continue;
+    const mediaType=f.metadata?.mimetype||(/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)?'image/jpeg':
+      /\.webm$/i.test(f.name)?'video/webm':/\.mov$/i.test(f.name)?'video/quicktime':/\.mp4$/i.test(f.name)?'video/mp4':'');
+    if(!/^(image|video)\//.test(mediaType))continue;
+    const label=document.createElement('label');
+    const check=document.createElement('input');
+    check.type='checkbox';
+    label.append(check);
+    if(mediaType.startsWith('video/')){
+     label.append(document.createTextNode('Video · '+f.name.replace(/^[a-f0-9-]+__/i,'')));
+    }else{
+     const img=document.createElement('img');
+     img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:90px;object-fit:cover;border-radius:8px';
+     label.prepend(img);
+     label.append(document.createTextNode(f.name===p.coverImage?'Ảnh đại diện':'Chọn ảnh'));
+     const signed=await storage.createSignedUrl(root+'/'+f.name,600);
+     if(!active())return;
+     if(signed.data?.signedUrl)img.src=signed.data.signedUrl;
+    }
+    photo.append(label);
+    entries.push({name:f.name,mime:mediaType,check});
+    check.onchange=prepare;
+   }
+   if(!data||data.length<100)break;
+  }
+  if(active())await prepare();
+ }catch(e){
+  if(active()){status.textContent='Không tải được album: '+e.message;updateActions();}
+ }
 }
 
 const listingPhotoName = /^[^/\\\u0000-\u001f]+\.(?:jpe?g|png|webp|gif)$/i;
