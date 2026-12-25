@@ -54,6 +54,11 @@ function inventoryExcelColumns() {
   fields.set('province', ['province', 'Tỉnh / thành phố']);
   fields.set('ward', ['ward', 'Xã / phường']);
   fields.set('status', propertyStatusField);
+  fields.set('landUse', ['landUse', 'Mục đích sử dụng đất chính']);
+  fields.set('roadWidth', ['roadWidth', 'Đường trước BĐS (m)', 'number']);
+  fields.set('floors', ['floors', 'Số tầng', 'number']);
+  fields.set('bedrooms', ['bedrooms', 'Phòng ngủ', 'number']);
+  fields.set('bathrooms', ['bathrooms', 'Phòng vệ sinh', 'number']);
   // Excel keeps its original column order when the on-screen form changes.
   const keys = ['propertyCode', 'type', 'status', 'province', 'ward', 'street', 'mapSheet', 'parcel',
     'landArea', 'floorArea', 'width', 'direction', 'legal', 'landUse', 'roadWidth', 'roadConnection',
@@ -291,12 +296,8 @@ function landImageDraft(response,photos){
   fields.ward=ward;
  }
  if(fields.landUse){
-  const original=lookupKey(fields.landUse);
-  const code=original.match(/^[a-z]{2,4}\b/)?.[0];
-  const options=propertySections.find(([name])=>name==='Pháp lý')[1].find(([key])=>key==='landUse')[2];
-  const choice=options.find(option=>option&&
-   (lookupKey(option)===original||lookupKey(option.split(' – ').at(-1))===original||(code&&lookupKey(option.split(' – ')[0])===code)));
-  if(!choice)notes.push('Mục đích sử dụng ghi trên giấy: '+fields.landUse+'. Chọn trong danh mục nếu phù hợp.');
+  const choice=propertyLandUseChoice(fields.landUse);
+  if(!choice || lookupKey(choice)!==lookupKey(fields.landUse))notes.push('Mục đích sử dụng ghi trên giấy: '+fields.landUse+'. Chọn trong danh mục nếu phù hợp.');
   fields.landUse=choice||'';
  }
  if(fields.legal)fields.legal=legalType(fields.legal);
