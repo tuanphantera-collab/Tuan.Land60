@@ -1025,6 +1025,11 @@ function propertyDescriptionSections(property) {
     .filter(field => field.value)]);
 }
 
+function switchPropertyDialog(dialog, openNext) {
+  dialog.addEventListener('close', openNext, {once:true});
+  dialog.close();
+}
+
 function viewPropertyDescription(index) {
   if (!user || busy) return;
   const property = db.properties[index];
@@ -1039,10 +1044,10 @@ function viewPropertyDescription(index) {
     '<div class="toolbar property-detail-actions"><button type="button" id="desc-info">Sửa</button>'+
     '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-customer" class="primary">Gởi khách</button></div></div>';
   $('desc-close').onclick = () => dialog.close();
-  $('desc-info').onclick = () => {dialog.close();editProp(property.id);};
+  $('desc-info').onclick = () => switchPropertyDialog(dialog, () => editProp(property.id));
   $('desc-customer').onclick = () => {
     const current = db.properties.findIndex(item => item.id === property.id);
-    if (current >= 0) {dialog.close();sharePropertyAt(current, false, true);}
+    if (current >= 0) switchPropertyDialog(dialog, () => sharePropertyAt(current, false, true));
   };
   dialog.showModal();
   previewPropertyAlbum(property, () => true, true);
@@ -1267,11 +1272,11 @@ async function sharePropertyAt(index,quickPost=false,fromDescription=false){
  const storage=client.storage.from('property-media'),root=account+'/'+p.id+'/marketing';
  const active=()=>!closed&&photo.isConnected&&user?.id===account;
  $('share-close').onclick=()=>{
-  dlg.close();
-  if(fromDescription){
+  if(!fromDescription){dlg.close();return;}
+  switchPropertyDialog(dlg,()=>{
    const current=db.properties.findIndex(item=>item.id===p.id);
    if(current>=0)viewPropertyDescription(current);
-  }
+  });
  };
  dlg.addEventListener('close',()=>{closed=true;generation++},{once:true});
  async function prepare(){const g=++generation;files=[];send.disabled=down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=true;cardBlob=null;cardDown.hidden=true;const selected=entries.filter(e=>e.check.checked);if(selected.length+localFiles.length>30){status.textContent='Chọn tối đa 30 ảnh mỗi lượt.';return}status.textContent='Đang chuẩn bị '+selected.length+' ảnh...';try{let total=localFiles.reduce((n,f)=>n+f.size,0);if(total>80*1024*1024)throw Error('Tổng ảnh vượt 80 MB');const result=[];for(const e of selected){if(!active()||g!==generation)return;const {data,error}=await storage.download(root+'/'+e.name);if(error)throw error;total+=data.size;if(total>80*1024*1024)throw Error('Tổng ảnh vượt 80 MB; chọn ít ảnh hơn.');result.push(new File([data],e.name.replace(/^[a-f0-9-]+__/i,''),{type:data.type||e.mime||'image/jpeg'}))}if(!active()||g!==generation)return;files=[...result,...localFiles];down.disabled=imagesOnly.disabled=copyImage.disabled=card.disabled=!files.length;send.disabled=!navigator.share;updateActions();status.textContent='Đã chọn '+files.length+' ảnh. '+(navigator.share?'Chọn ứng dụng trong bảng chia sẻ của thiết bị.':'Dùng Copy nội dung và Tải ảnh để gửi qua ứng dụng của mày.')}catch(e){if(active()&&g===generation)status.textContent=e.message}}
