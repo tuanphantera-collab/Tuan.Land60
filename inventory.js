@@ -253,6 +253,7 @@ function editProp(id, imported=null, review='') {
       <ul id="inline-documents-uploaded" hidden></ul>
       <div class="toolbar"><button type="button" id="inline-documents-retry" hidden>Thử tải lại</button>
       <button type="button" id="inline-documents-skip" hidden>Bỏ tệp tải lỗi</button></div>
+      ${property?'<button type="button" id="editor-receive-paper">Nhận tệp từ Zalo / Facebook</button>':''}
       <div id="property-documents"></div>
     </fieldset>
     <fieldset><legend>Trạng thái</legend>${propertyField(values, propertyStatusField)}</fieldset>
@@ -329,7 +330,10 @@ function editProp(id, imported=null, review='') {
   setupSenderDirectory(form, editorId);
   media = setupInlinePropertyMedia(editorId);
   previewPropertyAlbum(property, media.canLeave);
-  previewInternalDocuments(property, $('property-documents'));
+  const papers = $('property-documents');
+  const receive = $('editor-receive-paper');
+  if (receive) receive.onclick = () => openPhoneFileReceiver(property, 'private', () => previewInternalDocuments(property, papers));
+  previewInternalDocuments(property, papers);
 }
 
 
@@ -602,8 +606,34 @@ function propertyUploadMime(file, group) {
   if (group === 'private' && Object.hasOwn(documentMimeByExtension,extension)) return documentMimeByExtension[extension];
   return supportedPropertyMedia.test(file.type) ? file.type : '';
 }
+const phoneFileSuffix = '__tu-dien-thoai';
+const phoneMediaExtensions = {
+  'image/jpeg':'jpg', 'image/png':'png', 'image/gif':'gif', 'image/webp':'webp',
+  'image/avif':'avif', 'image/heic':'heic', 'image/heif':'heif',
+  'video/mp4':'mp4', 'video/quicktime':'mov', 'video/webm':'webm', 'video/x-m4v':'m4v',
+};
+function propertyStoredExtension(file) {
+  const mime = file.metadata?.mimetype;
+  if (!file.name.endsWith(phoneFileSuffix)) return propertyMediaExtension(file.name);
+  return phoneMediaExtensions[mime] || Object.keys(documentMimeByExtension).find(ext => documentMimeByExtension[ext]===mime) || '';
+}
+function propertyDownloadName(file) {
+  if (!file.name.endsWith(phoneFileSuffix)) return propertyStoredFileName(file.name);
+  const extension = propertyStoredExtension(file);
+  return file.originalName || ('Tệp từ điện thoại'+(extension?'.'+extension:''));
+}
+async function readPhoneFileName(storage,path,file) {
+  if (file.name.endsWith(phoneFileSuffix) && !file.originalName) {
+    try {
+      const {data} = await storage.info(path);
+      const name = data?.userMetadata?.originalName ?? data?.user_metadata?.originalName;
+      if (typeof name==='string' && name) file.originalName=name;
+    } catch {}
+  }
+  return propertyDownloadName(file);
+}
 function propertyStoredPreviewKind(file) {
-  const extension = propertyMediaExtension(file.name);
+  const extension = propertyStoredExtension(file);
   if (['jpg','jpeg','png','webp','gif','avif','heic','heif'].includes(extension)) return 'image';
   if (['mp4','mov','webm','m4v'].includes(extension)) return 'video';
   return ['pdf','docx','xlsx','txt','csv'].includes(extension) ? extension : '';
@@ -1104,8 +1134,8 @@ function viewPropertyDescription(index) {
     disclosure('Điểm trừ',drawbacks?'<p class="property-description">'+esc(drawbacks)+'</p>':'')+
     disclosure('Liên hệ nội bộ',compactPropertyFactList(contact))+
     disclosure('Bài viết mô tả',article?'<p class="property-description">'+esc(article)+'</p>':'')+
-    '<details id="description-documents"><summary>Giấy tờ nội bộ</summary><div></div></details>'+
-    '<details id="description-album"><summary>Ảnh / Video</summary><div class="toolbar"><button type="button" id="desc-open-album">Mở thư mục ảnh / video</button></div><div id="property-album-preview" class="property-detail-media"></div></details>'+
+    '<details id="description-documents"><summary>Giấy tờ nội bộ</summary><button type="button" id="desc-receive-paper">Nhận tệp từ Zalo / Facebook</button><div></div></details>'+
+    '<details id="description-album"><summary>Ảnh / Video</summary><div class="toolbar"><button type="button" id="desc-open-album">Mở thư mục ảnh / video</button><button type="button" id="desc-receive-media">Nhận ảnh / video từ Zalo / Facebook</button></div><div id="property-album-preview" class="property-detail-media"></div></details>'+
     '<div class="toolbar property-detail-actions"><button type="button" id="desc-info">Sửa</button>'+
     '<button type="button" id="desc-close">Đóng</button><button type="button" id="desc-delete" class="delete-property">Xóa BĐS</button>'+
     '<button type="button" id="desc-share" class="primary">Chia sẻ</button></div></div>';
@@ -1118,6 +1148,8 @@ function viewPropertyDescription(index) {
     switchPropertyDialog(dialog, () => confirmPropertyDeletion(property.id));
   };
   const papers = $('description-documents');
+  $('desc-receive-paper').onclick = () => openPhoneFileReceiver(property, 'private', () => previewInternalDocuments(property, papers.querySelector('div')));
+  $('desc-receive-media').onclick = () => openPhoneFileReceiver(property, 'marketing', () => previewPropertyAlbum(property, () => true, true));
   papers.ontoggle = () => {
     if (!papers.open) return;
     papers.ontoggle = null;
@@ -1306,7 +1338,8 @@ function documentTextPreview(value) {
 }
 
 async function openStoredPropertyFile(storage,path,file) {
-  const name=propertyStoredFileName(file.name), kind=propertyStoredPreviewKind(file);
+  let name=propertyDownloadName(file);
+  const kind=propertyStoredPreviewKind(file);
   const viewer=document.createElement('dialog');
   viewer.className='property-file-viewer';
   viewer.innerHTML='<div class="property-file-header"><h2></h2><div class="toolbar"><button type="button" data-file-download disabled>Tải tệp</button>'+
@@ -1323,7 +1356,9 @@ async function openStoredPropertyFile(storage,path,file) {
   document.body.append(viewer);
   viewer.showModal();
   try {
-    const {data,error}=await storage.download(path);
+    const [{data,error}, originalName] = await Promise.all([storage.download(path), readPhoneFileName(storage,path,file)]);
+    name=originalName;
+    viewer.querySelector('h2').textContent=name;
     if (error || !data) throw Error(error?.message || 'Không tải được tệp.');
     if (!viewer.open) return;
     download.disabled=false;
@@ -1382,7 +1417,8 @@ async function previewInternalDocuments(property,box) {
     for(const file of files){
       const row=document.createElement('li'), button=document.createElement('button');
       button.type='button';
-      button.textContent=propertyStoredFileName(file.name);
+      button.textContent=propertyDownloadName(file);
+      if (file.name.endsWith(phoneFileSuffix)) readPhoneFileName(storage,folder+'/'+file.name,file).then(name=>button.textContent=name);
       button.onclick=()=>openStoredPropertyFile(storage,folder+'/'+file.name,file);
       row.append(button);list.append(row);
     }
@@ -1410,6 +1446,65 @@ async function openPropertyCover(index, noCover = () => openPropertyMedia(index)
   }
 }
 
+function openPhoneFileReceiver(property,group,refresh) {
+  if (!user || busy || !db.properties.some(item=>item.id===property.id) || !/^[a-zA-Z0-9_-]{1,100}$/.test(property.id)) return;
+  const account=user.id;
+  const storage=client.storage.from(mediaBucket);
+  const path=account+'/'+property.id+'/'+group+'/'+crypto.randomUUID()+phoneFileSuffix;
+  const dialog=document.createElement('dialog');
+  dialog.className='phone-file-receiver';
+  dialog.innerHTML=`<h2>Nhận tệp từ Zalo / Facebook</h2>
+    <p><strong data-phone-destination></strong></p>
+    <p>Sao chép link, mở ảnh/video/tệp gốc trong Zalo hoặc Facebook/Messenger, rồi bấm <strong>Chia sẻ → Gửi tệp vào Kho Hàng</strong>. Mỗi link nhận một tệp, tối đa 50 MB.</p>
+    <p data-phone-status role="status">Đang tạo link nhận…</p>
+    <div class="toolbar"><button type="button" class="primary" data-phone-copy disabled>Sao chép link nhận</button><button type="button" data-phone-close autofocus>Đóng</button></div>
+    <textarea data-phone-manual aria-label="Link nhận tệp" rows="3" readonly hidden></textarea>
+    <details><summary>Cài Phím tắt trên iPhone một lần</summary>
+      <ol>
+        <li>Mở ứng dụng <strong>Phím tắt</strong>, bấm <strong>+</strong> và đặt tên <strong>Gửi tệp vào Kho Hàng</strong>. Trong phần chi tiết của phím tắt, bật <strong>Hiển thị trong Bảng chia sẻ</strong>. Chọn đầu vào <strong>Tệp, Hình ảnh, Phương tiện</strong>.</li>
+        <li>Thêm tác vụ <strong>Lấy bảng nhớ tạm</strong> (<span lang="en">Get Clipboard</span>).</li>
+        <li>Thêm <strong>Lấy nội dung của URL</strong> (<span lang="en">Get Contents of URL</span>). Đặt URL là kết quả từ <strong>Bảng nhớ tạm</strong>, phương thức <strong>POST</strong>, thân yêu cầu <strong>Biểu mẫu</strong>. Thêm mục kiểu <strong>Tệp</strong>, nhập khóa <code>file</code> và chọn biến <strong>Đầu vào phím tắt</strong> làm giá trị.</li>
+        <li>Thêm <strong>Hiển thị kết quả</strong> (<span lang="en">Show Result</span>) để thấy báo đã nhận tệp.</li>
+      </ol>
+    </details>`;
+  dialog.querySelector('[data-phone-destination]').textContent=(property.propertyCode?property.propertyCode+' • ':'')+(group==='private'?'Giấy tờ nội bộ':'Ảnh / Video');
+  const status=dialog.querySelector('[data-phone-status]');
+  const copy=dialog.querySelector('[data-phone-copy]');
+  const manual=dialog.querySelector('[data-phone-manual]');
+  let link='';
+  copy.onclick=async()=>{
+    if (user?.id!==account || !link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      status.textContent='Đã sao chép. Mở tệp gốc trong ứng dụng rồi dùng Phím tắt để gửi.';
+    } catch {
+      manual.value=link;
+      manual.hidden=false;
+      manual.focus();
+      manual.select();
+      status.textContent='Chạm giữ ô link để sao chép.';
+    }
+  };
+  dialog.querySelector('[data-phone-close]').onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>{
+    dialog.remove();
+    if(user?.id===account)refresh();
+  },{once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+  storage.createSignedUploadUrl(path,{upsert:false}).then(({data,error})=>{
+    if (!dialog.open || user?.id!==account) return;
+    if (error || !data?.token) throw Error('No signed upload URL');
+    const url=new URL('/api/receive-phone-file',location.origin);
+    url.searchParams.set('path',path);
+    url.searchParams.set('token',data.token);
+    link=url.href;
+    copy.disabled=false;
+    status.textContent='Link chỉ dùng cho một tệp và có hiệu lực tối đa 2 giờ.';
+  }).catch(()=>{
+    if (dialog.open) status.textContent='Chưa tạo được link nhận. Đóng rồi mở lại để thử.';
+  });
+}
 async function openPropertyMedia(index) {
   if (!user || busy) return;
   const p = db.properties[index];
@@ -1418,11 +1513,14 @@ async function openPropertyMedia(index) {
   const root = account + '/' + p.id;
   const dlg = $('dlg');
   dlg.classList.add('album-dialog');dlg.addEventListener('close',()=>dlg.classList.remove('album-dialog'),{once:true});
-  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><fieldset class="album-upload"><legend>Tải ảnh / video lên</legend><div class="album-upload-fields"><label><span id="media-file-label">Chọn ảnh hoặc video</span><input id="media-files" type="file" accept="image/*,video/*" multiple></label><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label></div><button class="primary" id="media-upload">Tải lên</button></fieldset><div class="toolbar"><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
+  dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><fieldset class="album-upload"><legend>Tải ảnh / video lên</legend><div class="album-upload-fields"><label><span id="media-file-label">Chọn ảnh hoặc video</span><input id="media-files" type="file" accept="image/*,video/*" multiple></label><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label></div><button class="primary" id="media-upload">Tải lên</button> <button type="button" id="media-phone">Nhận tệp từ Zalo / Facebook</button></fieldset><div class="toolbar"><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
   let working = false;
   const dedup = $('media-dedup');
+  $('media-phone').onclick=()=>{
+    if (!working) openPhoneFileReceiver(p,kind.value,()=>refresh().catch(()=>{status.textContent='Chưa làm mới được danh sách tệp.';}));
+  };
   const lock = v => {working=v; dedup.disabled=v; upload.disabled=v; close.disabled=v; kind.disabled=v; files.disabled=v;};
   const cancel = e => {if(working)e.preventDefault();};
   dlg.addEventListener('cancel',cancel);
@@ -1450,7 +1548,8 @@ async function openPropertyMedia(index) {
           count++;
           const preview=propertyStoredPreviewKind(f);
           const name=document.createElement('span');
-          name.className='album-name';name.textContent=propertyStoredFileName(f.name);
+          name.className='album-name';name.textContent=propertyDownloadName(f);
+          if (f.name.endsWith(phoneFileSuffix)) readPhoneFileName(storage,path,f).then(label=>name.textContent=label);
           const view=document.createElement('button');
           view.type='button';view.textContent='Mở tệp';view.onclick=()=>openStoredPropertyFile(storage,path,f);
           if(preview==='image'||(group==='marketing'&&preview==='video')){
@@ -1645,11 +1744,12 @@ async function sharePropertyAt(index){
    if(selected.length)status.textContent='Đang chuẩn bị tệp…';
    for(const entry of selected){
     if(!active()||current!==generation)return;
-    const {data,error}=await storage.download(root+'/'+entry.name);
+    const path=root+'/'+entry.file.name;
+    const [{data,error},name]=await Promise.all([storage.download(path),readPhoneFileName(storage,path,entry.file)]);
     if(error)throw error;
     total+=data.size;
     if(total>80*1024*1024)throw Error('Tổng dung lượng vượt 80 MB.');
-    result.push(new File([data],entry.name.replace(/^[a-f0-9-]+__/i,''),{type:/^(image|video)\//.test(data.type)?data.type:entry.mime}));
+    result.push(new File([data],name,{type:/^(image|video)\//.test(data.type)?data.type:entry.mime}));
    }
    if(!active()||current!==generation)return;
    files=[...result,...localFiles];
@@ -1721,7 +1821,9 @@ async function sharePropertyAt(index){
     check.type='checkbox';
     label.append(check);
     if(mediaType.startsWith('video/')){
-     label.append(document.createTextNode('Video · '+f.name.replace(/^[a-f0-9-]+__/i,'')));
+     const title=document.createTextNode('Video · '+propertyDownloadName(f));
+     label.append(title);
+     if(f.name.endsWith(phoneFileSuffix)) readPhoneFileName(storage,root+'/'+f.name,f).then(name=>title.textContent='Video · '+name);
     }else{
      const img=document.createElement('img');
      img.alt='Ảnh BĐS';img.loading='lazy';img.style.cssText='width:100%;height:90px;object-fit:cover;border-radius:8px';
@@ -1732,7 +1834,7 @@ async function sharePropertyAt(index){
      if(signed.data?.signedUrl)img.src=signed.data.signedUrl;
     }
     photo.append(label);
-    entries.push({name:f.name,mime:mediaType,check});
+    entries.push({file:f,mime:mediaType,check});
     check.onchange=prepare;
    }
    if(!data||data.length<100)break;
@@ -1747,13 +1849,14 @@ const listingPhotoName = /^[^/\\\u0000-\u001f]+\.(?:jpe?g|png|webp|gif)$/i;
 
 async function previewPropertyAlbum(p, canLeave = () => true, readOnly = false){
  const box=$('property-album-preview');if(!box)return;
+ box.replaceChildren();
  if(!p){box.textContent='Chọn ảnh hoặc video để tải lên trước khi lưu BĐS.';return}
  const account=user.id,storage=client.storage.from(mediaBucket),root=account+'/'+p.id+'/marketing';
  if(!readOnly){
  const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!canLeave()||!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;switchPropertyDialog($('dlg'),()=>openPropertyMedia(db.properties.findIndex(x=>x.id===p.id)))};box.append(open);
  }
  const status=document.createElement('span');status.style.gridColumn='1/-1';status.textContent='Đang tải album...';box.append(status);
- try{let offset=0,count=0;while(box.isConnected&&user?.id===account){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!box.isConnected||user?.id!==account)return;for(const f of data||[]){if(!f.id)continue;count++;const item=document.createElement('div');item.style.cssText='min-width:0;overflow:hidden';const name=document.createElement('small');name.textContent=f.name.replace(/^[a-f0-9-]+__/i,'');name.style.overflowWrap='anywhere';if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';
+ try{let offset=0,count=0;while(box.isConnected&&user?.id===account){const {data,error}=await storage.list(root,{limit:100,offset,sortBy:{column:'created_at',order:'asc'}});if(error)throw error;if(!box.isConnected||user?.id!==account)return;for(const f of data||[]){if(!f.id)continue;count++;const item=document.createElement('div');item.style.cssText='min-width:0;overflow:hidden';const name=document.createElement('small');name.textContent=propertyDownloadName(f);name.style.overflowWrap='anywhere';if(f.name.endsWith(phoneFileSuffix)) readPhoneFileName(storage,root+'/'+f.name,f).then(label=>name.textContent=label);if(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name)){const img=document.createElement('img');img.alt='Ảnh BĐS';img.loading='lazy';
   img.style.cssText='width:100%;height:85px;object-fit:cover;border-radius:8px';
   const trigger=document.createElement('button');trigger.type='button';trigger.className='album-image-open';
   trigger.setAttribute('aria-label','Mở ảnh '+name.textContent);

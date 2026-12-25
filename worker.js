@@ -1,6 +1,7 @@
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 export default {async fetch(req,env){
  const url=new URL(req.url);
+ if(url.pathname==='/api/receive-phone-file')return await receivePhoneFile(req,url);
  const landImages=url.pathname==='/api/extract-land-images';
  const geminiDraft=url.pathname==='/api/property-draft-gemini';
  if(!landImages&&!geminiDraft&&!['/api/marketing','/api/extract'].includes(url.pathname))return env.ASSETS.fetch(req);
@@ -52,6 +53,74 @@ export default {async fetch(req,env){
  return text?json({text}):json({error:'AI không trả nội dung'},502);
  }catch(e){if(e.upstream){const hints={insufficient_quota:'API hết credit hoặc chưa thiết lập thanh toán.',invalid_api_key:'API Key không hợp lệ hoặc đã bị thu hồi.',model_not_found:'Model chưa khả dụng cho project.',rate_limit_exceeded:'Vượt giới hạn yêu cầu.',billing_hard_limit_reached:'Đã chạm giới hạn chi tiêu.'};return json({error:'OpenAI HTTP '+e.upstream+': '+(hints[e.code]||({401:'Kiểm tra API Key.',403:'Kiểm tra quyền project.',429:'Kiểm tra credit và hạn mức.',400:'Yêu cầu API không hợp lệ.'}[e.upstream])||'Lỗi dịch vụ GPT.')},502)}const m=String(e?.message||'');return json({error:/quota|limit|neuron|429/i.test(m)?'GPT đã chạm giới hạn hoặc hết credit. Kiểm tra API Billing.':'GPT chưa xử lý được yêu cầu. Kiểm tra API Key và model.'},502);}
 }};
+const phoneUploadFiles = new Map(Object.entries({
+ jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heif',avif:'image/avif',
+ mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/x-m4v',
+ pdf:'application/pdf',doc:'application/msword',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+ xls:'application/vnd.ms-excel',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',txt:'text/plain',csv:'text/csv',
+ rtf:'application/rtf',odt:'application/vnd.oasis.opendocument.text',ods:'application/vnd.oasis.opendocument.spreadsheet',
+ ppt:'application/vnd.ms-powerpoint',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}));
+const phoneUploadPath = /^[a-f0-9-]{36}\/[a-zA-Z0-9_-]{1,100}\/(private|marketing)\/[a-f0-9-]{36}__tu-dien-thoai$/i;
+const phoneUploadLimit = 50 * 1024 * 1024;
+const uploadReply = (message,status=200) => new Response(message,{status,headers:{
+ 'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+}});
+async function receivePhoneFile(request,url) {
+ if(request.method!=='POST')return uploadReply('Mở Kho Hàng để tạo link nhận tệp rồi dùng Phím tắt Gửi tệp vào Kho Hàng.',405);
+ const path=url.searchParams.get('path')||'',token=url.searchParams.get('token')||'';
+ const match=path.match(phoneUploadPath);
+ if(!match||token.length>2048||!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)){
+  return uploadReply('Link nhận tệp không hợp lệ. Tạo link mới trong Kho Hàng.',400);
+ }
+ const type=request.headers.get('Content-Type')||'';
+ if(!type.toLowerCase().startsWith('multipart/form-data;')||!request.body){
+  return uploadReply('Trong Phím tắt, chọn Thân yêu cầu: Biểu mẫu và thêm trường Tệp tên file.',400);
+ }
+ const bodyLimit=phoneUploadLimit+65536;
+ if(Number(request.headers.get('Content-Length'))>bodyLimit)return uploadReply('Tệp vượt 50 MB.',413);
+ let count=0,tooBig=false,form;
+ try{
+  const input=request.body.pipeThrough(new TransformStream({transform(chunk,controller){
+   count+=chunk.byteLength;
+   if(count>bodyLimit){tooBig=true;throw Error('Upload exceeds limit');}
+   controller.enqueue(chunk);
+  }}));
+  form=await new Response(input,{headers:{'Content-Type':type}}).formData();
+ }catch{
+  return tooBig?uploadReply('Tệp vượt 50 MB.',413):uploadReply('Chưa đọc được tệp chia sẻ.',400);
+ }
+ const files=form.getAll('file');
+ if(files.length!==1||!(files[0] instanceof File)||files[0].size===0){
+  return uploadReply('Chia sẻ đúng một tệp gốc. Nếu ứng dụng chỉ chia sẻ đường dẫn, hãy mở tệp trước.',400);
+ }
+ const file=files[0];
+ if(file.size>phoneUploadLimit)return uploadReply('Tệp vượt 50 MB.',413);
+ const originalName=file.name.replace(/[\\/\u0000-\u001f\u007f]/g,'_').slice(-150);
+ const extension=originalName.includes('.')?originalName.split('.').pop().toLowerCase():'';
+ const sharedMime=String(file.type||'').toLowerCase();
+ const mime=phoneUploadFiles.get(extension)||(!extension&&[...phoneUploadFiles.values()].includes(sharedMime)?sharedMime:'');
+ if(!mime||(match[1]==='marketing'&&!/^(image|video)\//.test(mime))){
+  return uploadReply(match[1]==='marketing'?'Link này chỉ nhận ảnh/video. Dùng Giấy tờ nội bộ để gửi tài liệu.':'Định dạng tệp này chưa được hỗ trợ.',415);
+ }
+ const upstream=new URL('https://ftfbycuqwrjxcpcaxiuq.supabase.co/storage/v1/object/upload/sign/property-media/'+path.split('/').map(encodeURIComponent).join('/'));
+ upstream.searchParams.set('token',token);
+ const metadata=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({originalName}))));
+ try{
+  const result=await fetch(upstream,{
+   method:'PUT', redirect:'error',body:file,
+   headers:{'Content-Type':mime,'Cache-Control':'max-age=0','x-upsert':'false','x-metadata':metadata,
+    apikey:'sb_publishable_1KjlpK1x0RQrJgiJtn4tig_uxcoxnZj'},
+  });
+  await result.body?.cancel();
+  if(result.ok)return uploadReply('Đã nhận tệp vào Kho Hàng. Mở lại thư mục để xem.');
+  if([400,401,403,404,409].includes(result.status))return uploadReply('Link đã dùng, hết hạn hoặc không còn hợp lệ. Tạo link mới trong Kho Hàng.',409);
+  return uploadReply('Kho chưa nhận được tệp. Thử lại sau.',502);
+ }catch{
+  return uploadReply('Chưa kết nối được kho tệp. Thử lại sau.',502);
+ }
+}
+
 async function generateGeminiPropertyDraft(body,env){
  const facts=body?.facts;
  if(typeof facts!=='string'||!facts.trim()||facts.length>6000){
