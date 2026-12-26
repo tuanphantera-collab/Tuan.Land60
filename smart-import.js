@@ -44,7 +44,7 @@ function reviewImport(i){if(!user||busy)return;const p=importQueue()[i];if(!p)re
    $('dlg').querySelector('[name="propertyCode"]').focus();
    return false;
  }
- const price=validVnd(v.priceVnd);db.properties.push({...p,...v,propertyCode,priceVnd:price,price:price===null?'':price/1e9,id:uid(),status:'Ngừng bán',sourceUrl:p.url||'',importReview:'Chờ xác minh'});db.importQueue=importQueue().filter((_,j)=>j!==i);save()});
+ const price=validVnd(v.priceVnd);db.properties.push({...p,...v,propertyCode,updatedAt:new Date().toISOString(),priceVnd:price,price:price===null?'':price/1e9,id:uid(),status:'Ngừng bán',sourceUrl:p.url||'',importReview:'Chờ xác minh'});db.importQueue=importQueue().filter((_,j)=>j!==i);save()});
  const showDuplicateWarning = setupPropertyCodeWarning($('dlg').querySelector('form'));
 }
 
@@ -217,7 +217,8 @@ async function previewInventoryExcel() {
         controls.forEach(control => control.disabled = true);
         const preventClose = event => event.preventDefault();
         dlg.addEventListener('cancel', preventClose);
-        db.properties = db.properties.concat(latest.accepted.map(({item}) => ({...item, id: uid()})));
+        const updatedAt = new Date().toISOString();
+        db.properties = db.properties.concat(latest.accepted.map(({item}) => ({...item, id: uid(), updatedAt})));
         save().then(saved => {
           if (saved) {
             dlg.close();
