@@ -59,14 +59,13 @@ const propertySections = [
   ]],
 ];
 
-const propertyHouseRoomKeys = new Set(['floorArea', 'bedrooms', 'bathrooms']);
-const propertyUpdateDateFormat = new Intl.DateTimeFormat('vi-VN', {
+const propertyEntryDateFormat = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
 });
 
-function propertyUpdateDate(value) {
+function propertyEntryDate(value) {
   const date = new Date(value || '');
-  return Number.isFinite(date.getTime()) ? propertyUpdateDateFormat.format(date) : '';
+  return Number.isFinite(date.getTime()) ? propertyEntryDateFormat.format(date) : '';
 }
 
 function senderRoleChoice(value) {
@@ -110,8 +109,8 @@ function inventoryCodeCell(value, duplicates) {
 const inventoryUpdateFields = [
   ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
   ['landArea', 'Diện tích đất'], ['width', 'Ngang'], ['legal', 'Pháp lý'],
-  ['floorArea', 'Diện tích sàn'], ['bedrooms', 'Phòng ngủ'],
-  ['bathrooms', 'Phòng vệ sinh'], ['street', 'Tên đường'], ['owner', 'Người gửi'],
+  ['floorArea', 'Diện tích sàn', {houseOnly:true}], ['bedrooms', 'Phòng ngủ', {houseOnly:true}],
+  ['bathrooms', 'Phòng vệ sinh', {houseOnly:true}], ['street', 'Tên đường'], ['owner', 'Người gửi'],
   ['priceVnd', 'Giá bán'], ['listingContent', 'Bài viết mô tả'],
 ];
 
@@ -121,8 +120,8 @@ function inventoryMissingFields(property, type = propertyType(property.type)) {
     priceVnd: propertyPriceVnd(property),
     listingContent: property.listingContent ?? property.summary,
   };
-  const missing = inventoryUpdateFields.filter(([key]) =>
-    (type !== 'Đất' || !propertyHouseRoomKeys.has(key)) && !String(values[key] ?? '').trim())
+  const missing = inventoryUpdateFields.filter(([key, , options]) =>
+    (type !== 'Đất' || !options?.houseOnly) && !String(values[key] ?? '').trim())
     .map(([, label]) => label);
   if (!type) missing.unshift('Loại bất động sản');
   return missing;
@@ -238,8 +237,8 @@ function editProp(id, imported=null, review='') {
     [imported?.phone || property?.phone, property?.contactZalo, property?.contactFacebook].filter(Boolean).join(' / ');
   values.listingContent = imported?.listingContent ?? property?.listingContent ?? property?.summary ?? '';
   const groups = propertySections.map(([title, fields]) => {
-    const updateDate = title === 'Thông tin chung'
-      ? `<label>Ngày cập nhật<input readonly value="${esc(property ? propertyUpdateDate(property.updatedAt) : propertyUpdateDate(Date.now()))}" placeholder="Chưa có ngày cập nhật"><small class="muted">Tự cập nhật khi bấm Lưu.</small></label>`
+    const entryDate = title === 'Thông tin chung'
+      ? `<label>Ngày nhập kho<input readonly value="${esc(property ? propertyEntryDate(property.createdAt) : propertyEntryDate(Date.now()))}" placeholder="Chưa có dữ liệu ngày nhập">${property?'':'<small class="muted">Ghi khi lưu hồ sơ lần đầu.</small>'}</label>`
       : '';
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     const contact = title === 'Người gửi và liên hệ nội bộ' ? senderDirectoryPanel() : '';
@@ -247,7 +246,7 @@ function editProp(id, imported=null, review='') {
     const fieldLayout = title === 'Địa chỉ' ? '<div class="property-street-row">'+inputs+'</div>' : inputs;
     const draftActions = !propertyAiWritingPaused && title === 'Bài viết mô tả' ? '<div class="property-writing-actions"><button type="button" id="property-write-gpt">Viết bằng ChatGPT</button><p id="property-write-status" role="status"></p></div>' : '';
     const houseOnly = title === 'Nhà ở' ? ' data-house-only' : '';
-    const section = `<fieldset class="property-fields"${houseOnly}><legend>${title}</legend>${address}${fieldLayout}${updateDate}${contact}${draftActions}</fieldset>`;
+    const section = `<fieldset class="property-fields"${houseOnly}><legend>${title}</legend>${address}${fieldLayout}${entryDate}${contact}${draftActions}</fieldset>`;
     return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí - Tiện ích</summary>' + section + '</details>' : section;
   }).join('');
   const editorId = property?.id || uid();
@@ -304,7 +303,7 @@ function editProp(id, imported=null, review='') {
     if (!values.senderRole && stored?.senderRole && !senderRoleChoice(stored.senderRole)) delete values.senderRole;
     else if (!stored && !values.senderRole && imported?.senderRole && !senderRoleChoice(imported.senderRole)) values.senderRole = imported.senderRole;
     // Keep the former billion-denominated keys readable by an older installation.
-    Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9, updatedAt:new Date().toISOString()});
+    Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9});
     media.setSaving(true);
     if (stored) Object.assign(stored, values);
     else db.properties.push({
@@ -313,6 +312,7 @@ function editProp(id, imported=null, review='') {
       ...(imported?.floors != null ? {floors: imported.floors} : {}),
       ...values,
       id: editorId,
+      createdAt: new Date().toISOString(),
     });
     save().then(saved => {
       if (!saved) return;
@@ -1151,7 +1151,7 @@ function compactPropertyFacts(property) {
       ['Pháp lý', uniquePropertyText([fields.get('legal'),fields.get('landUse')]).join(' · ')],
       ['Hoàn công', fields.get('constructionCompletion')],
       ['Giao dịch', fields.get('status')],
-      ['Ngày cập nhật', propertyUpdateDate(property.updatedAt)],
+      ['Ngày nhập kho', propertyEntryDate(property.createdAt)],
       ['Hỗ trợ vay', fields.get('bankSupport')],
     ]],
   ];
