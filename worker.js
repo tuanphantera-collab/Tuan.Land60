@@ -2,6 +2,7 @@ const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control
 export default {async fetch(req,env){
  const url=new URL(req.url);
  if(url.pathname==='/api/receive-phone-file')return await receivePhoneFile(req,url);
+ if(url.pathname==='/api/expand-map-link')return await expandPropertyMapLink(req,url,env);
  const landImages=url.pathname==='/api/extract-land-images';
  const geminiDraft=url.pathname==='/api/property-draft-gemini';
  if(!landImages&&!geminiDraft&&!['/api/marketing','/api/extract'].includes(url.pathname))return env.ASSETS.fetch(req);
@@ -119,6 +120,68 @@ async function receivePhoneFile(request,url) {
  }catch{
   return uploadReply('Chưa kết nối được kho tệp. Thử lại sau.',502);
  }
+}
+
+function googleShortMapPath(url) {
+ if (url.hostname==='maps.app.goo.gl' && /^\/[a-z\d_-]{4,130}\/?$/i.test(url.pathname)) return url.pathname;
+ if (url.hostname==='goo.gl' && /^\/maps\/[a-z\d_-]{4,130}\/?$/i.test(url.pathname)) return url.pathname;
+ return '';
+}
+function googleMapRedirect(url) {
+ return url.protocol==='https:' && !url.port && !url.username && !url.password &&
+  ['google.com','www.google.com','maps.google.com','google.com.vn','www.google.com.vn','maps.google.com.vn'].includes(url.hostname) &&
+  (url.hostname.startsWith('maps.') || /^\/maps(?:\/|$)/.test(url.pathname));
+}
+
+async function expandPropertyMapLink(request, endpoint, env) {
+ if(request.method!=='POST') return json({error:'Cần gửi link Google Maps.'},405);
+ if(request.headers.get('Origin')!==endpoint.origin) return json({error:'Yêu cầu không hợp lệ.'},403);
+ const authorization=request.headers.get('Authorization')||'';
+ if(!authorization.startsWith('Bearer ')) return json({error:'Đăng nhập trước khi đọc link.'},401);
+ let current;
+ try {
+  const stream=request.body?.getReader();
+  if(!stream) return json({error:'Thiếu link Google Maps.'},400);
+  let size=0, text='';
+  const decoder=new TextDecoder();
+  while(true){
+   const {done,value}=await stream.read();
+   if(done) break;
+   size+=value.byteLength;
+   if(size>2048){await stream.cancel();return json({error:'Link quá dài.'},413);}
+   text+=decoder.decode(value,{stream:true});
+  }
+  current=new URL(JSON.parse(text+decoder.decode()).url);
+  if(current.protocol!=='https:'||current.port||current.username||current.password||!googleShortMapPath(current)){
+   return json({error:'Chỉ hỗ trợ link Google Maps rút gọn hợp lệ.'},400);
+  }
+ } catch {
+  return json({error:'Link Google Maps không hợp lệ.'},400);
+ }
+ try {
+  const auth=await fetch('https://ftfbycuqwrjxcpcaxiuq.supabase.co/auth/v1/user',{
+   headers:{Authorization:authorization,apikey:'sb_publishable_1KjlpK1x0RQrJgiJtn4tig_uxcoxnZj'},
+  });
+  if(!auth.ok) return json({error:'Phiên đăng nhập không hợp lệ.'},401);
+  const account=await auth.json();
+  if(!account.id) return json({error:'Phiên đăng nhập không hợp lệ.'},401);
+  const limit=await env.AI_LIMIT.limit({key:'map-link:'+account.id});
+  if(!limit.success) return json({error:'Bạn vừa đọc nhiều link. Chờ một phút rồi thử lại.'},429);
+  for(let hop=0;hop<4;hop++){
+   const path=googleShortMapPath(current);
+   if(!path||current.protocol!=='https:'||current.port||current.username||current.password) break;
+   // Only contact the public short-link hosts. Never follow a redirect automatically.
+   const next=await fetch('https://'+current.hostname+path,{redirect:'manual',signal:AbortSignal.timeout(4500)});
+   const target=next.headers.get('Location');
+   await next.body?.cancel();
+   if(next.status<300||next.status>=400||!target) break;
+   current=new URL(target,current);
+   if(googleMapRedirect(current)) return json({url:current.href});
+  }
+ } catch {
+  return json({error:'Chưa đọc được link rút gọn. Bạn có thể mở link rồi sao chép địa chỉ đầy đủ.'},502);
+ }
+ return json({error:'Không tìm được tọa độ từ link này. Hãy mở link hoặc ghim trực tiếp.'},422);
 }
 
 async function generateGeminiPropertyDraft(body,env){
