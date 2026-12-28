@@ -243,14 +243,14 @@ function editProp(id, imported=null, review='') {
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     const contact = title === 'Người gửi và liên hệ nội bộ' ? senderDirectoryPanel() : '';
     const inputs = fields.map(spec => propertyField(values, spec)).join('');
-    const fieldLayout = title === 'Địa chỉ' ? '<div class="property-street-row">'+inputs+'</div>' : inputs;
+    const fieldLayout = title === 'Địa chỉ' ? '<div class="property-street-row">'+inputs+'</div>'+propertyMapEditorMarkup() : inputs;
     const draftActions = !propertyAiWritingPaused && title === 'Bài viết mô tả' ? '<div class="property-writing-actions"><button type="button" id="property-write-gpt">Viết bằng ChatGPT</button><p id="property-write-status" role="status"></p></div>' : '';
     const houseOnly = title === 'Nhà ở' ? ' data-house-only' : '';
     const section = `<fieldset class="property-fields"${houseOnly}><legend>${title}</legend>${address}${fieldLayout}${entryDate}${contact}${draftActions}</fieldset>`;
     return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí - Tiện ích</summary>' + section + '</details>' : section;
   }).join('');
   const editorId = property?.id || uid();
-  let media;
+  let media, readMapLocation;
   modal('Thông tin bất động sản', `<div class="property-editor-body">` + review + groups + `
     <fieldset>
       <legend>Ảnh/Video</legend>
@@ -287,7 +287,7 @@ function editProp(id, imported=null, review='') {
     if (!values.roadConnection && stored?.roadConnection && !['Thông', 'Cụt'].includes(String(stored.roadConnection).replace(/^Đường /i, ''))) delete values.roadConnection;
     const priceVnd = validVnd(values.priceVnd);
     if (String(values.priceVnd??'').trim() && priceVnd===null) {alert('Giá bán phải là số nguyên VNĐ.');return false;}
-    if (!normalizeLocation(values)) return false;
+    if (!normalizeLocation(values) || !readMapLocation(values)) return false;
     values.propertyCode = propertyCodeText(values.propertyCode);
     values.neighborhood = values.neighborhood.trim();
     if (showDuplicateWarning(values.propertyCode)) {
@@ -330,6 +330,7 @@ function editProp(id, imported=null, review='') {
   const showDuplicateWarning = setupPropertyCodeWarning(form, editorId);
   setupPropertyHouseFields(form);
   setupNeighborhoodSuggestions(form);
+  readMapLocation = setupPropertyMapEditor(form, property);
   if (!propertyAiWritingPaused) setupPropertyChatGPT(form);
   const dialog = $('dlg');
   const viewport = window.visualViewport;
@@ -1191,6 +1192,8 @@ function viewPropertyDescription(index) {
     '<div class="property-fact-grid">'+summary+'</div>'+
     disclosure('Vị trí - Tiện ích',compactPropertyFactList(more))+
     disclosure('Điểm trừ',drawbacks?'<p class="property-description">'+esc(drawbacks)+'</p>':'')+
+    (mapCoordinates(property.mapLocation?.lat,property.mapLocation?.lng)
+      ? '<p><a href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(property.mapLocation.lat+','+property.mapLocation.lng)+'" target="_blank" rel="noopener noreferrer">Mở vị trí đã ghim trên Google Maps</a></p>' : '')+
     disclosure('Liên hệ nội bộ',compactPropertyFactList(contact))+
     disclosure('Bài viết mô tả',article?'<p class="property-description">'+esc(article)+'</p>':'')+
     '<details id="description-documents"><summary>Giấy tờ nội bộ</summary><button type="button" id="desc-receive-paper">Nhận tệp từ Zalo / Facebook</button><div></div></details>'+
