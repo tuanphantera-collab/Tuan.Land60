@@ -218,9 +218,27 @@ function priceMapArea(property) {
   const type=propertyType(property.type);
   const land=Number(String(property.landArea??'').replace(',','.'));
   const floor=Number(String(property.floorArea??'').replace(',','.'));
-  if (type==='Chung cư') return floor>0&&Number.isFinite(floor) ? {area:floor,label:'sàn'} : null;
+  if (type==='Nhà'||type==='Chung cư') return floor>0&&Number.isFinite(floor) ? {area:floor,label:'sàn'} : null;
   if (land>0&&Number.isFinite(land)) return {area:land,label:'đất'};
-  return ['Nhà','Kho xưởng'].includes(type)&&floor>0&&Number.isFinite(floor) ? {area:floor,label:'sàn'} : null;
+  return type==='Kho xưởng'&&floor>0&&Number.isFinite(floor) ? {area:floor,label:'sàn'} : null;
+}
+
+function priceMapUnitPrice(price,size) {
+  const unit=price>0&&size ? price/size.area : null;
+  return Number.isFinite(unit)?unit:null;
+}
+
+function priceMapAverages(rows) {
+  const groups=new Map();
+  for(const row of rows) {
+    if(row.unit===null) continue;
+    const key=row.type+' · m² '+row.size.label;
+    if(!groups.has(key)) groups.set(key,{label:key,total:0,count:0});
+    const group=groups.get(key);
+    group.total+=row.unit;
+    group.count++;
+  }
+  return [...groups.values()].map(group=>({...group,average:Math.round(group.total/group.count)}));
 }
 
 const priceMapFilterNormalizers = {street:normalizeInventoryStreet, neighborhood:normalizeInventoryNeighborhood};
@@ -245,6 +263,7 @@ function propertyPriceMapMarkup() {
     '<label>Giá đến (VNĐ)<input name="max" inputmode="numeric"></label>'+
     '<button type="reset">Xóa lọc</button></form>'+
     '<p class="muted" data-price-map-status role="status"></p>'+
+    '<section class="price-map-average" aria-label="Đơn giá trung bình"><h3>Đơn giá trung bình</h3><ul data-price-map-averages></ul><p class="muted" data-price-map-no-average hidden>Chưa có BĐS đã ghim đủ giá và diện tích trong kết quả lọc.</p></section>'+
     '<div class="price-map-layout"><div><div class="price-map-canvas" aria-label="Bản đồ giá bất động sản" data-price-map-canvas></div>'+
     '<p class="muted" data-price-map-error role="status"></p></div>'+
     '<div class="price-map-results"><ul data-price-map-results></ul><details><summary data-price-map-unpinned></summary><ul data-price-map-missing></ul></details></div></div></section>';
@@ -267,12 +286,14 @@ function mountPropertyPriceMap(properties) {
   const listed=document.querySelector('[data-price-map-results]');
   const missing=document.querySelector('[data-price-map-missing]');
   const unpinned=document.querySelector('[data-price-map-unpinned]');
+  const averageList=document.querySelector('[data-price-map-averages]');
+  const noAverage=document.querySelector('[data-price-map-no-average]');
   const rows=properties.map(property=>{
     const location=savedLocation(property);
     const size=priceMapArea(property);
     const price=propertyPriceVnd(property);
     return {property,province:location.province,ward:location.ward,type:propertyType(property.type)||'Chưa phân loại',
-      street:property.street,neighborhood:property.neighborhood,price,size,
+      street:property.street,neighborhood:property.neighborhood,price,size,unit:priceMapUnitPrice(price,size),
       point:mapCoordinates(property.mapLocation?.lat,property.mapLocation?.lng)};
   });
   for (const key of ['province','ward','type','street','neighborhood']) {
@@ -289,10 +310,16 @@ function mountPropertyPriceMap(properties) {
   };
   function rowText(row) {
     const price=row.price>0?formatVnd(row.price):'Chưa có giá';
-    const amount=row.price>0&&row.size?Math.round(row.price/row.size.area):null;
-    const unit=Number.isFinite(amount)?formatVnd(amount)+'/m² '+row.size.label:'';
+    const unit=unitText(row);
     return [price,unit].filter(Boolean).join(' · ');
   }
+  function unitText(row) {
+    return row.unit===null?'':formatVnd(Math.round(row.unit))+'/m² '+row.size.label;
+  }
+  function areaText(row) {
+    return row.size?vndFormatter.format(row.size.area)+' m² '+row.size.label:'Chưa có diện tích';
+  }
+
   function addResult(row, target, activate) {
     const li=document.createElement('li');
     const button=document.createElement('button');
@@ -300,7 +327,7 @@ function mountPropertyPriceMap(properties) {
     const title=document.createElement('strong');
     title.textContent=row.property.propertyCode||row.type;
     const location=document.createElement('span');
-    location.textContent=[row.type,row.ward,row.street,row.neighborhood].filter(Boolean).join(' · ');
+    location.textContent=[row.type,areaText(row),row.ward,row.street,row.neighborhood].filter(Boolean).join(' · ');
     const price=document.createElement('span');
     price.textContent=rowText(row);
     button.append(title,price,location);
@@ -326,24 +353,39 @@ function mountPropertyPriceMap(properties) {
     missing.replaceChildren();
     markers?.clearLayers();
     status.textContent=pinned.length+' BĐS trên bản đồ · '+absent.length+' BĐS chưa ghim.';
+    const averages=priceMapAverages(pinned);
+    averageList.replaceChildren();
+    noAverage.hidden=!!averages.length;
+    for(const group of averages) {
+      const item=document.createElement('li');
+      const label=document.createElement('span');
+      label.textContent=group.label+' · '+group.count+' BĐS';
+      const price=document.createElement('strong');
+      price.textContent=formatVnd(group.average)+'/m²';
+      item.append(label,price);
+      averageList.append(item);
+    }
     unpinned.textContent='Chưa ghim vị trí ('+absent.length+')';
     unpinned.parentElement.hidden=!absent.length;
     for (const row of absent) addResult(row,missing,()=>openProperty(row.property.id,true));
     for (const row of pinned) {
       let marker;
       if (map) {
-        const price=row.price>0?formatVnd(row.price):'Chưa có giá';
         const badge=document.createElement('span');
-        badge.textContent=price;
-        const icon=L.divIcon({className:'inventory-map-price-pin',html:badge,iconSize:null});
-        marker=L.marker(row.point,{icon,title:[row.property.propertyCode,row.type,price].filter(Boolean).join(' · ')}).addTo(markers);
+        const name=document.createElement('strong');
+        name.textContent=row.type+' · '+areaText(row);
+        const unit=document.createElement('small');
+        unit.textContent=unitText(row)||'Chưa có đơn giá';
+        badge.append(name,unit);
+        const icon=L.divIcon({className:'inventory-map-price-pin',html:badge,iconSize:[22,22],iconAnchor:[11,11]});
+        marker=L.marker(row.point,{icon,title:[row.property.propertyCode,name.textContent,unit.textContent].filter(Boolean).join(' · ')}).addTo(markers);
         const popup=document.createElement('div');
         const title=document.createElement('strong');
         title.textContent=[row.property.propertyCode,row.type,row.ward].filter(Boolean).join(' · ');
         const priceText=document.createElement('p');
         priceText.textContent=rowText(row);
         const area=document.createElement('p');
-        area.textContent=row.size?vndFormatter.format(row.size.area)+' m² '+row.size.label:'Chưa có diện tích tính giá/m²';
+        area.textContent=areaText(row);
         const open=document.createElement('button');
         open.type='button';
         open.textContent='Thông tin BĐS';
@@ -372,7 +414,10 @@ function mountPropertyPriceMap(properties) {
     mapStatus.textContent='';
     map=createPropertyLeaflet(L,canvas,mapStatus);
     markers=L.layerGroup().addTo(map);
+    const updateLabels=()=>canvas.classList.toggle('price-map-near',map.getZoom()>=15);
+    map.on('zoomend',updateLabels);
     applyFilters();
+    updateLabels();
   }).catch(error=>{if(!stopped)mapStatus.textContent=error.message;});
   return ()=>{stopped=true;map?.remove();};
 }
