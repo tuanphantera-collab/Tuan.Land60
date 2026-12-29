@@ -125,7 +125,15 @@ dialog.phone-file-receiver{width:min(38rem,calc(100% - 2rem));max-height:85dvh;b
 .price-map-results li button span:last-child{font-size:.86rem;color:#3e5b50}
 .price-map-results summary{margin:5px 0;padding:8px;cursor:pointer;font-weight:650}
 .inventory-map-price-pin{white-space:nowrap;transform-origin:0 0}
-.inventory-map-price-pin span{display:inline-block;position:relative;transform:translate(-50%,-105%);min-height:31px;padding:5px 8px;border:2px solid #fff;border-radius:15px;background:#176b42;color:#fff;font-weight:750;box-shadow:0 2px 5px #15362a58}
+.inventory-map-price-pin:before{content:'';position:absolute;inset:2px;border:2px solid #fff;border-radius:50%;background:#176b42;box-shadow:0 2px 5px #15362a58}
+.inventory-map-price-pin span{display:none;position:absolute;left:50%;top:0;transform:translate(-50%,-102%);width:max-content;padding:4px 8px;border:2px solid #fff;border-radius:9px;background:#176b42;color:#fff;line-height:1.2;box-shadow:0 2px 5px #15362a58}
+.price-map-near .inventory-map-price-pin span,.inventory-map-price-pin:focus span{display:grid;gap:2px}
+.inventory-map-price-pin strong{font-size:.77rem}.inventory-map-price-pin small{font-size:.75rem}
+.price-map-average{margin:0 0 10px;padding:10px;border:1px solid var(--line);border-radius:9px}
+.price-map-average h3{margin:0 0 6px;font-size:1rem}
+.price-map-average ul{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
+.price-map-average li{display:grid;gap:3px;padding:6px 9px;background:#ecf4ee;border-radius:7px}
+.price-map-average li span{font-size:.82rem}
 .inventory-map-picker-pin{border-radius:50%;background:#176b42;border:3px solid white;box-shadow:0 1px 5px #16372b}
 @media(max-width:760px){.price-map-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.price-map-layout{grid-template-columns:minmax(0,1fr)}.price-map-results{max-height:280px}.price-map-filters input,.price-map-filters select{font-size:16px}}
 </style><header><strong style="font-size:24px">TUAN LAND<span style="color:#b95108">60</span></strong><br><small>KHO HÀNG BẤT ĐỘNG SẢN</small></header><main id="workspace" hidden><div class="toolbar"><span id="syncstatus"></span><button onclick="reloadCloud()">Tải mới</button><button onclick="logout()">Đăng xuất</button></div><nav id="nav"></nav><div id="app"></div><p class="muted">Dữ liệu lưu trên Supabase khi báo đã lưu. Hãy xuất bản sao lưu định kỳ. Không tự động đăng tin lên website.</p></main><section id="login" style="max-width:420px;margin:24px auto"><h2>Đăng nhập Kho Hàng BĐS</h2><form id="loginform"><label>Email<input type="email" name="email" required autocomplete="username"></label><label>Mật khẩu<input type="password" name="password" required autocomplete="current-password"></label><label class="remember-login"><input type="checkbox" name="remember" checked> Duy trì đăng nhập trên thiết bị này</label><button class="primary" disabled>Đăng nhập</button></form><p id="loginmsg" role="status"></p></section><dialog id="dlg"></dialog><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
