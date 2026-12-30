@@ -140,11 +140,11 @@ dialog.phone-file-receiver{width:min(38rem,calc(100% - 2rem));max-height:85dvh;b
 .brand-header{position:relative;overflow:hidden;isolation:isolate;background:linear-gradient(108deg,#ac001d 0%,#c00024 72%,#aa001e 100%);border-bottom:0;padding:18px max(24px,calc((100vw - 1480px)/2));color:white}
 .brand-header::after{content:"";position:absolute;z-index:-1;inset:0 0 0 auto;width:24%;background:#f8f5f6;clip-path:polygon(26% 0,100% 0,100% 100%,0 100%)}
 .brand-lockup{display:flex;align-items:center;gap:15px;min-width:0}
-.brand-mark{flex:none;display:grid;place-items:center;width:48px;height:48px;border:2px solid #fff;border-radius:50%;background:#fff;color:#b60021;font-size:18px;font-weight:800;letter-spacing:-.04em}
+.brand-mark{flex:none;display:block;width:48px;height:48px;object-fit:cover;border:2px solid #fff;border-radius:50%;background:#fff}
 .brand-lockup strong{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;font-size:clamp(16px,2.35vw,26px);letter-spacing:-.025em;line-height:1.2}
 .brand-lockup small{display:block;margin-top:3px;color:#ffebee;font-size:11px;letter-spacing:.045em}
 .brand-divider{height:.85em;border-left:1px solid #ffffff80}
-.brand-subtitle{font-weight:650}
+.brand-subtitle{font-weight:650}.property-received-at{grid-column:1/-1}
 #nav{background:#4f1723;border:1px solid #42101b;box-shadow:0 4px 14px #51001a16}
 .nav-group strong{color:#efbfc8}
 .nav-buttons button.active{background:#fff0f2;color:#7a152a;border-left-color:#ff3655}
@@ -166,11 +166,11 @@ label{color:#55434a}
  .brand-header{padding:12px 13px}
  .brand-header::after{width:9%;opacity:.72}
  .brand-lockup{gap:8px;padding-right:14px}
- .brand-mark{width:38px;height:38px;font-size:15px}
+ .brand-mark{width:38px;height:38px}
  .brand-lockup strong{column-gap:6px;font-size:clamp(14px,4.2vw,19px)}
  #workspace>.toolbar{padding:6px}
 }
-</style><header class="brand-header"><div class="brand-lockup"><span class="brand-mark" aria-hidden="true">TP</span><div><strong>Tuấn Phan<span class="brand-divider" aria-hidden="true"></span><span class="brand-subtitle">Nhà ở Biên Hòa</span></strong><small>Kho hàng bất động sản</small></div></div></header><main id="workspace" hidden><div class="toolbar"><span id="syncstatus"></span><button onclick="reloadCloud()">Tải mới</button><button onclick="logout()">Đăng xuất</button></div><nav id="nav"></nav><div id="app"></div><p class="muted">Dữ liệu lưu trên Supabase khi báo đã lưu. Hãy xuất bản sao lưu định kỳ. Không tự động đăng tin lên website.</p></main><section id="login" style="max-width:420px;margin:24px auto"><h2>Đăng nhập Kho Hàng BĐS</h2><form id="loginform"><label>Email<input type="email" name="email" required autocomplete="username"></label><label>Mật khẩu<input type="password" name="password" required autocomplete="current-password"></label><label class="remember-login"><input type="checkbox" name="remember" checked> Duy trì đăng nhập trên thiết bị này</label><button class="primary" disabled>Đăng nhập</button></form><p id="loginmsg" role="status"></p></section><dialog id="dlg"></dialog><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</style><header class="brand-header"><div class="brand-lockup"><img class="brand-mark" alt="" width="48" height="48" src="Avatar_Tuan_Phan_Anh_Goc.png"><div><strong>Tuấn Phan<span class="brand-divider" aria-hidden="true"></span><span class="brand-subtitle">Nhà ở Biên Hòa</span></strong><small>Kho hàng bất động sản</small></div></div></header><main id="workspace" hidden><div class="toolbar"><span id="syncstatus"></span><button onclick="reloadCloud()">Tải mới</button><button onclick="logout()">Đăng xuất</button></div><nav id="nav"></nav><div id="app"></div><p class="muted">Dữ liệu lưu trên Supabase khi báo đã lưu. Hãy xuất bản sao lưu định kỳ. Không tự động đăng tin lên website.</p></main><section id="login" style="max-width:420px;margin:24px auto"><h2>Đăng nhập Kho Hàng BĐS</h2><form id="loginform"><label>Email<input type="email" name="email" required autocomplete="username"></label><label>Mật khẩu<input type="password" name="password" required autocomplete="current-password"></label><label class="remember-login"><input type="checkbox" name="remember" checked> Duy trì đăng nhập trên thiết bị này</label><button class="primary" disabled>Đăng nhập</button></form><p id="loginmsg" role="status"></p></section><dialog id="dlg"></dialog><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="catalog.js"></script>
 <script src="inventory.js"></script>
 <script src="property-map.js"></script>
