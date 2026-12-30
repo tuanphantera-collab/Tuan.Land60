@@ -186,7 +186,7 @@ async function refreshInventoryMediaReminders(details = $('inventory-updates')) 
       if (!/^[a-zA-Z0-9_-]+$/.test(id)) continue;
       try {
         const files=await listAlbumFiles(storage,account+'/'+id+'/marketing');
-        media.set(id,files.some(file=>/^(image|video)\\//i.test(file.metadata?.mimetype||'') ||
+        media.set(id,files.some(file=>/^(image|video)\//i.test(file.metadata?.mimetype||'') ||
           ['image','video'].includes(propertyStoredPreviewKind(file))));
       } catch {}
     }
