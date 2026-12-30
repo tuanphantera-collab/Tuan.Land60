@@ -109,16 +109,14 @@ function inventoryCodeCell(value, duplicates) {
 const inventoryUpdateFields = [
   ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
   ['landArea', 'Diện tích đất'], ['width', 'Ngang'], ['legal', 'Pháp lý'],
-  ['floorArea', 'Diện tích sàn', {houseOnly:true}], ['bedrooms', 'Phòng ngủ', {houseOnly:true}],
-  ['bathrooms', 'Phòng vệ sinh', {houseOnly:true}], ['street', 'Tên đường'], ['owner', 'Người gửi'],
-  ['priceVnd', 'Giá bán'], ['listingContent', 'Bài viết mô tả'],
+  ['floorArea', 'Diện tích sàn', {houseOnly:true}], ['owner', 'Người gửi'],
+  ['priceVnd', 'Giá bán'],
 ];
 
 function inventoryMissingFields(property, type = propertyType(property.type)) {
   const values = {
     ...property,
     priceVnd: propertyPriceVnd(property),
-    listingContent: property.listingContent ?? property.summary,
   };
   const missing = inventoryUpdateFields.filter(([key, , options]) =>
     (type !== 'Đất' || !options?.houseOnly) && !String(values[key] ?? '').trim())
@@ -128,30 +126,79 @@ function inventoryMissingFields(property, type = propertyType(property.type)) {
 }
 
 let inventoryUpdatesOpen = false;
+const inventoryMediaCheckRuns = new WeakMap();
 
-function inventoryOverview(properties) {
-  const counts = new Map([['Nhà', 0], ['Đất', 0], ['Kho xưởng', 0], ['Chung cư', 0], ['Chưa phân loại', 0]]);
-  const updates = [];
-  for (const property of properties) {
-    const type = propertyType(property.type);
-    const group = type || 'Chưa phân loại';
-    counts.set(group, counts.get(group) + 1);
-    const missing = inventoryMissingFields(property, type);
-    if (missing.length) updates.push({property, missing});
-  }
-  const cards = [['Tổng số BĐS', properties.length], ...counts].map(([label, value]) =>
-    '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>').join('');
-  const items = updates.map(({property, missing}) => `
+function inventoryUpdateItems(properties, media = new Map()) {
+  return properties.map(property=>{
+    const missing = inventoryMissingFields(property);
+    if (media.get(property.id)===false) missing.push('Chưa có ảnh/video');
+    return {property, missing};
+  }).filter(({missing})=>missing.length);
+}
+
+function inventoryUpdateList(items) {
+  return items.length ? '<ul>'+items.map(({property, missing}) => `
     <li>
       <div><strong>${esc(property.propertyCode || property.name || 'BĐS chưa đặt mã')}</strong>
       <p>${missing.join(', ')}</p></div>
       <button type="button" data-property-id="${esc(property.id)}" onclick="editProp(this.dataset.propertyId)">Bổ sung</button>
-    </li>`).join('');
+    </li>`).join('')+'</ul>' : '';
+}
+
+function inventoryOverview(properties) {
+  const counts = new Map([['Nhà', 0], ['Đất', 0], ['Kho xưởng', 0], ['Chung cư', 0], ['Chưa phân loại', 0]]);
+  for (const property of properties) {
+    const group = propertyType(property.type) || 'Chưa phân loại';
+    counts.set(group, counts.get(group) + 1);
+  }
+  const cards = [['Tổng số BĐS', properties.length], ...counts].map(([label, value]) =>
+    '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>').join('');
+  const items=inventoryUpdateItems(properties);
   return `<dl class="inventory-stats" aria-label="Thống kê BĐS">${cards}</dl>
-    <details class="inventory-updates" ${inventoryUpdatesOpen ? 'open' : ''} ontoggle="inventoryUpdatesOpen=this.open">
-      <summary>Nhắc cập nhật thông tin <span class="inventory-update-count">${updates.length} BĐS</span></summary>
-      ${items ? '<ul>' + items + '</ul>' : '<p class="muted">' + (properties.length ? 'Đã điền đủ các mục cần theo dõi.' : 'Chưa có BĐS trong kho.') + '</p>'}
+    <details class="inventory-updates" id="inventory-updates" ${inventoryUpdatesOpen ? 'open' : ''} ontoggle="toggleInventoryUpdates(this)">
+      <summary>Nhắc cập nhật thông tin <span class="inventory-update-count">${items.length} BĐS</span></summary>
+      <p class="muted" data-inventory-media-status role="status">${properties.length?'':'Chưa có BĐS trong kho.'}</p>
+      <div data-inventory-update-items>${inventoryUpdateList(items)}</div>
     </details>`;
+}
+
+function toggleInventoryUpdates(details) {
+  inventoryUpdatesOpen=details.open;
+  if (details.open) refreshInventoryMediaReminders(details);
+  else inventoryMediaCheckRuns.delete(details);
+}
+
+async function refreshInventoryMediaReminders(details = $('inventory-updates')) {
+  if (!details?.open || !user || !db.properties.length) return;
+  const account=user.id;
+  const job={};
+  inventoryMediaCheckRuns.set(details,job);
+  const status=details.querySelector('[data-inventory-media-status]');
+  status.textContent='Đang kiểm tra thư mục ảnh/video…';
+  const properties=[...db.properties];
+  const storage=client.storage.from(mediaBucket);
+  const media=new Map();
+  const active=()=>details.isConnected && details.open && user?.id===account && inventoryMediaCheckRuns.get(details)===job;
+  let next=0;
+  async function check() {
+    while(active() && next<properties.length) {
+      const {id}=properties[next++];
+      if (!/^[a-zA-Z0-9_-]+$/.test(id)) continue;
+      try {
+        const files=await listAlbumFiles(storage,account+'/'+id+'/marketing');
+        media.set(id,files.some(file=>/^(image|video)\//i.test(file.metadata?.mimetype||'') ||
+          ['image','video'].includes(propertyStoredPreviewKind(file))));
+      } catch {}
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(5,properties.length)},check));
+  if (!active()) return;
+  const items = inventoryUpdateItems(properties,media);
+  details.querySelector('.inventory-update-count').textContent=items.length+' BĐS';
+  details.querySelector('[data-inventory-update-items]').innerHTML=inventoryUpdateList(items);
+  const unchecked=properties.length-media.size;
+  status.textContent=unchecked?'Chưa kiểm tra được ảnh/video của '+unchecked+' BĐS. Mở lại mục này để thử lại.'
+    :items.length?'':'Đã đủ thông tin và có ảnh/video.';
 }
 
 function propertyLandUseChoice(value) {
@@ -240,13 +287,16 @@ function editProp(id, imported=null, review='') {
     const entryDate = title === 'Thông tin chung'
       ? `<label>Ngày nhập kho<input readonly value="${esc(property ? propertyEntryDate(property.createdAt) : propertyEntryDate(Date.now()))}" placeholder="Chưa có dữ liệu ngày nhập">${property?'':'<small class="muted">Ghi khi lưu hồ sơ lần đầu.</small>'}</label>`
       : '';
+    const lastUpdate = property && title === 'Thông tin chung'
+      ? `<label>Cập nhật gần nhất<input readonly value="${esc(propertyEntryDate(propertyLastUpdate(property)))}" placeholder="Chưa có ngày cập nhật"></label>`
+      : '';
     const address = title === 'Địa chỉ' ? locationFields(values) : '';
     const contact = title === 'Người gửi và liên hệ nội bộ' ? senderDirectoryPanel() : '';
     const inputs = fields.map(spec => propertyField(values, spec)).join('');
     const fieldLayout = title === 'Địa chỉ' ? '<div class="property-street-row">'+inputs+'</div>'+propertyMapEditorMarkup() : inputs;
     const draftActions = !propertyAiWritingPaused && title === 'Bài viết mô tả' ? '<div class="property-writing-actions"><button type="button" id="property-write-gpt">Viết bằng ChatGPT</button><p id="property-write-status" role="status"></p></div>' : '';
     const houseOnly = title === 'Nhà ở' ? ' data-house-only' : '';
-    const section = `<fieldset class="property-fields"${houseOnly}><legend>${title}</legend>${address}${fieldLayout}${entryDate}${contact}${draftActions}</fieldset>`;
+    const section = `<fieldset class="property-fields"${houseOnly}><legend>${title}</legend>${address}${fieldLayout}${entryDate}${lastUpdate}${contact}${draftActions}</fieldset>`;
     return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí - Tiện ích</summary>' + section + '</details>' : section;
   }).join('');
   const editorId = property?.id || uid();
@@ -303,7 +353,8 @@ function editProp(id, imported=null, review='') {
     if (!values.senderRole && stored?.senderRole && !senderRoleChoice(stored.senderRole)) delete values.senderRole;
     else if (!stored && !values.senderRole && imported?.senderRole && !senderRoleChoice(imported.senderRole)) values.senderRole = imported.senderRole;
     // Keep the former billion-denominated keys readable by an older installation.
-    Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9});
+    const updatedAt = new Date().toISOString();
+    Object.assign(values, {priceVnd, price: priceVnd===null?'':priceVnd/1e9, updatedAt});
     media.setSaving(true);
     if (stored) Object.assign(stored, values);
     else db.properties.push({
@@ -312,7 +363,7 @@ function editProp(id, imported=null, review='') {
       ...(imported?.floors != null ? {floors: imported.floors} : {}),
       ...values,
       id: editorId,
-      createdAt: new Date().toISOString(),
+      createdAt: updatedAt,
     });
     save().then(saved => {
       if (!saved) return;
@@ -1043,16 +1094,22 @@ function searchProperty(property, query) {
   });
 }
 
+function propertyLastUpdate(property) {
+  return Date.parse(property.updatedAt || '') || Date.parse(property.createdAt || '') || 0;
+}
+
 function propertyCard(property, index, duplicates, inDescription = false) {
   const price = formatVnd(propertyPriceVnd(property)) || 'Chưa có giá';
   const type = propertyType(property.type) || property.type || 'Chưa phân loại';
   const ward = savedLocation(property).ward || property.ward || '—';
+  const date=propertyEntryDate(propertyLastUpdate(property));
   const thumb = '<button type="button" class="media-thumb" data-media-id="'+esc(property.id)+'" '+
     (inDescription ? 'id="description-cover"' : 'onclick="openPropertyCover('+index+')"')+
     ' aria-label="'+'Mở ảnh đại diện'+'">Chưa có ảnh</button>';
   return '<div class="inventory-product-card"><div class="inventory-product-cover">'+thumb+
     inventoryCodeCell(property.propertyCode,duplicates)+'</div><div class="inventory-product-info"><strong class="inventory-product-price">'+esc(price)+'</strong>'+
     '<span>Loại SP <b>'+esc(type)+'</b></span><span>Xã/Phường <b>'+esc(ward)+'</b></span>'+
+    (!inDescription&&date?'<span>Cập nhật gần nhất <b>'+esc(date)+'</b></span>':'')+
     (inDescription ? '' : '<div class="inventory-product-actions"><button type="button" onclick="viewPropertyDescription('+index+')">Thông tin BĐS</button></div>')+
     '</div></div>';
 }
@@ -1080,7 +1137,9 @@ function inventoryProductRows() {
     parcelMatch(p) && priceMatch(p) && inventoryRoadMatches(p,inventoryRoadFilters) && quickInventoryLocationMatch(p, neighborhoodFilter, streetFilter) &&
     searchProperty(p,q) && (!filter || p.status === filter) &&
     (!typeFilter || (propertyType(p.type) || 'Chưa phân loại') === typeFilter));
-  if (priceSort) items.sort((first, second) => compareInventoryPrices(first.p,second.p,priceSort));
+  items.sort((first,second) =>
+    (priceSort ? compareInventoryPrices(first.p,second.p,priceSort) : 0) ||
+    propertyLastUpdate(second.p)-propertyLastUpdate(first.p));
   return '<div class="inventory-product-list">'+items.map(({p,index}) => propertyCard(p,index,duplicates)).join('')+'</div>';
 }
 
@@ -1153,6 +1212,7 @@ function compactPropertyFacts(property) {
       ['Hoàn công', fields.get('constructionCompletion')],
       ['Giao dịch', fields.get('status')],
       ['Ngày nhập kho', propertyEntryDate(property.createdAt)],
+      ['Cập nhật gần nhất', propertyEntryDate(propertyLastUpdate(property))],
       ['Hỗ trợ vay', fields.get('bankSupport')],
     ]],
   ];
@@ -1552,7 +1612,10 @@ function openPhoneFileReceiver(property,group,refresh) {
   dialog.querySelector('[data-phone-close]').onclick=()=>dialog.close();
   dialog.addEventListener('close',()=>{
     dialog.remove();
-    if(user?.id===account)refresh();
+    if(user?.id===account){
+      refresh();
+      if(group==='marketing') refreshInventoryMediaReminders();
+    }
   },{once:true});
   document.body.append(dialog);
   dialog.showModal();
@@ -1576,7 +1639,11 @@ async function openPropertyMedia(index) {
   const account = user.id;
   const root = account + '/' + p.id;
   const dlg = $('dlg');
-  dlg.classList.add('album-dialog');dlg.addEventListener('close',()=>dlg.classList.remove('album-dialog'),{once:true});
+  dlg.classList.add('album-dialog');
+  dlg.addEventListener('close',()=>{
+    dlg.classList.remove('album-dialog');
+    refreshInventoryMediaReminders();
+  },{once:true});
   dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><fieldset class="album-upload"><legend>Tải ảnh / video lên</legend><div class="album-upload-fields"><label><span id="media-file-label">Chọn ảnh hoặc video</span><input id="media-files" type="file" accept="image/*,video/*" multiple></label><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label></div><button class="primary" id="media-upload">Tải lên</button> <button type="button" id="media-phone">Nhận tệp từ Zalo / Facebook</button></fieldset><div class="toolbar"><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
