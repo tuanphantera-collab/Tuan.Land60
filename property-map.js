@@ -9,6 +9,11 @@ function mapCoordinates(lat, lng) {
     Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180 ? point : null;
 }
 
+function propertyGoogleMapsHref(location) {
+  const point=mapCoordinates(location?.lat,location?.lng);
+  return point?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(point.lat+','+point.lng):'';
+}
+
 function googleMapUrl(text) {
   try {
     const url = new URL(text.trim());
@@ -76,8 +81,8 @@ function createPropertyLeaflet(L, canvas, status) {
 
 function propertyMapEditorMarkup() {
   return '<fieldset class="property-map-editor"><legend>Vị trí bản đồ</legend>'+
-    '<label>Link Google Maps<input data-map-url type="url" inputmode="url" placeholder="https://maps.app.goo.gl/…" autocomplete="off"></label>'+
-    '<div class="toolbar"><button type="button" data-map-read>Đọc link</button><button type="button" data-map-pick>Ghim trên bản đồ</button><button type="button" data-map-clear hidden>Bỏ vị trí</button></div>'+
+    '<label>Link Google Maps hoặc tọa độ<input data-map-url type="text" inputmode="url" placeholder="10.93184, 106.82969" autocomplete="off"></label>'+
+    '<div class="toolbar"><button type="button" data-map-read>Đọc vị trí</button><button type="button" data-map-pick>Ghim trên bản đồ</button><button type="button" data-map-clear hidden>Bỏ vị trí</button></div>'+
     '<p class="muted" data-map-point role="status"></p><p class="muted" data-map-status role="status"></p>'+
     '<div data-map-picker hidden><p>Bấm vào bản đồ để chọn vị trí hoặc kéo ghim để chỉnh.</p><div class="property-map-picker-canvas" data-map-canvas aria-label="Bản đồ chọn vị trí"></div><p data-map-tile-status class="muted" role="status"></p></div></fieldset>';
 }
@@ -154,9 +159,17 @@ function setupPropertyMapEditor(form, property) {
 
   read.onclick = async () => {
     const entered = input.value.trim();
+    const raw=entered.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    const exact=raw&&mapCoordinates(raw[1],raw[2]);
+    if (exact) {
+      choose(exact);
+      status.textContent='Đã nhận tọa độ.';
+      openPicker(exact);
+      return;
+    }
     let url=googleMapUrl(entered);
     if (!url) {
-      status.textContent='Dán link Google Maps hợp lệ hoặc chọn Ghim trên bản đồ.';
+      status.textContent='Dán link Google Maps, nhập vĩ độ và kinh độ hoặc chọn Ghim trên bản đồ.';
       return;
     }
     pending=true;
@@ -205,7 +218,7 @@ function setupPropertyMapEditor(form, property) {
 
   return values => {
     if (pending || needsReview || input.value.trim()) {
-      status.textContent=pending?'Chờ đọc link xong rồi lưu.':needsReview?'Chọn điểm trên bản đồ hoặc bấm Bỏ vị trí trước khi lưu.':'Bấm Đọc link để xác nhận vị trí hoặc xóa nội dung ô link.';
+      status.textContent=pending?'Chờ đọc link xong rồi lưu.':needsReview?'Chọn điểm trên bản đồ hoặc bấm Bỏ vị trí trước khi lưu.':'Bấm Đọc vị trí để xác nhận hoặc xóa nội dung ô nhập.';
       status.scrollIntoView({block:'nearest'});
       return false;
     }
@@ -390,7 +403,15 @@ function mountPropertyPriceMap(properties) {
         open.type='button';
         open.textContent='Thông tin BĐS';
         open.onclick=()=>openProperty(row.property.id);
-        popup.append(title,priceText,area,open);
+        const maps=document.createElement('a');
+        maps.href=propertyGoogleMapsHref(row.point);
+        maps.target='_blank';
+        maps.rel='noopener noreferrer';
+        maps.textContent='Google Maps';
+        const actions=document.createElement('div');
+        actions.className='toolbar';
+        actions.append(open,maps);
+        popup.append(title,priceText,area,actions);
         marker.bindPopup(popup);
       }
       addResult(row,listed,()=>{
