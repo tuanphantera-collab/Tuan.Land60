@@ -322,6 +322,8 @@ function editProp(id, imported=null, review='') {
     <fieldset>
       <legend>Ảnh/Video</legend>
       <label>Thêm ảnh hoặc video<input id="inline-media" type="file" accept="image/*,video/*" multiple></label>
+      <div id="inline-media-drop" tabindex="0" role="region" aria-label="Vùng kéo thả ảnh hoặc video" style="border:2px dashed #8da99a;border-radius:10px;padding:20px;text-align:center;margin-top:8px">Kéo thả ảnh hoặc video vào đây, hoặc sao chép ảnh rồi bấm Ctrl + V tại đây.</div>
+      <p>Nếu Zalo hoặc Messenger không gửi tệp ảnh khi kéo, hãy thử sao chép ảnh và dán vào đây.</p>
       <p class="muted">Tối đa 50 MB/tệp.</p>
       <p id="inline-media-status" role="status"></p>
       <ul id="inline-media-uploaded" hidden></ul>
@@ -876,6 +878,7 @@ function setupInlinePropertyMedia(id, coverSelection) {
   const saveButton = dlg.querySelector('form button.primary');
   const cancelButton = saveButton.parentElement.querySelector('button[type="button"]');
   const pickers = {marketing:$('inline-media'),private:$('inline-documents')};
+  const dropZone = $('inline-media-drop');
   const statuses = {marketing:$('inline-media-status'),private:$('inline-documents-status')};
   const lists = {marketing:$('inline-media-uploaded'),private:$('inline-documents-uploaded')};
   const retries = [$('inline-media-retry'),$('inline-documents-retry')];
@@ -959,6 +962,28 @@ function setupInlinePropertyMedia(id, coverSelection) {
     if (files.length) return uploadFiles([...failures.filter(entry=>entry.retryable), ...files],
       failures.filter(entry=>!entry.retryable));
   };
+  function receiveDroppedFiles(fileList) {
+    if (uploading || saving) return;
+    const files = Array.from(fileList || [], file => ({file, group: 'marketing'}));
+    if (!files.length) {
+      statuses.marketing.textContent = 'Không nhận được tệp ảnh. Hãy thử sao chép ảnh rồi dán vào vùng này hoặc chọn tệp.';
+      return;
+    }
+    return uploadFiles([...failures.filter(entry => entry.retryable), ...files], failures.filter(entry => !entry.retryable));
+  }
+  dropZone.addEventListener('dragover', event => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = uploading || saving ? 'none' : 'copy';
+  });
+  dropZone.addEventListener('drop', event => {
+    event.preventDefault();
+    receiveDroppedFiles(event.dataTransfer.files);
+  });
+  dropZone.addEventListener('paste', event => {
+    const files = Array.from(event.clipboardData?.items || [], item => item.kind === 'file' ? item.getAsFile() : null).filter(Boolean);
+    if (files.length) event.preventDefault();
+    receiveDroppedFiles(files);
+  });
   for(const [i,group] of ['marketing','private'].entries()){
     retries[i].onclick = () => uploadFiles(failures.filter(entry=>entry.group===group&&entry.retryable),
       failures.filter(entry=>entry.group!==group||!entry.retryable));
