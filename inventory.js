@@ -43,7 +43,7 @@ const propertySections = [
   ['Người gửi và liên hệ nội bộ', [
     ['senderRole', 'Vai trò người gửi', ['', 'Chủ', 'Môi giới']],
     ['owner', 'Họ tên người gửi'], ['contact', 'Liên hệ (SĐT / Email / Zalo / Facebook)'],
-    ['receivedAt', 'Thời điểm nhận', 'datetime-local'],
+    ['receivedAt', 'Thời điểm nhận', 'date'],
   ]],
   ['Giá bán', [
     ['priceVnd', 'Giá bán (VNĐ)', 'number'],
@@ -59,9 +59,17 @@ const propertySections = [
   ]],
 ];
 
-function propertyReceivedTime(value) {
-  const parts=String(value??'').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
-  return parts ? parts[3]+'/'+parts[2]+'/'+parts[1]+' '+parts[4]+':'+parts[5] : '';
+function propertyReceivedDate(value) {
+  const parts = String(value ?? '').trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/);
+  return parts ? `${parts[3]}/${parts[2]}/${parts[1]}` : String(value ?? '').trim();
+}
+
+function parsePropertyReceivedDate(value) {
+  const parts = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!parts || parts[3] === '0000') return '';
+  const date = `${parts[3]}-${parts[2]}-${parts[1]}`;
+  const utc = new Date(date + 'T00:00:00Z');
+  return Number.isFinite(+utc) && utc.toISOString().slice(0, 10) === date ? date : '';
 }
 
 function senderRoleChoice(value) {
@@ -239,7 +247,7 @@ function propertyField(property, [key, label, kind]) {
     return `<div class="property-neighborhood"><label>${label}<input name="neighborhood" value="${esc(value)}" placeholder="Gõ hoặc chọn tên khu dân cư" autocomplete="off"></label><div id="property-neighborhood-options" class="property-neighborhood-suggestions" aria-label="KDC đã lưu" hidden></div></div>`;
   }
   if (key === 'receivedAt') {
-    return field(key, label, value, kind).replace('<label>', '<label class="property-received-at">');
+    return `<label class="property-received-at">${label}<input name="${key}" inputmode="numeric" placeholder="dd/mm/yyyy" value="${esc(propertyReceivedDate(value))}"></label>`;
   }
   if (key === 'constructionCompletion') {
     return '<div data-house-only>'+sel(key, label, kind, value)+'</div>';
@@ -305,7 +313,11 @@ function editProp(id, imported=null, review='') {
     return title === 'Chi tiết dùng để đăng tin' ? '<details><summary>Vị trí - Tiện ích</summary>' + section + '</details>' : section;
   }).join('');
   const editorId = property?.id || uid();
-  let media, readMapLocation;
+  let media, readMapLocation, draftCover;
+  const editorCover = {
+    current: () => draftCover ?? db.properties.find(item => item.id === editorId)?.coverImage,
+    choose: name => { draftCover = name; return 'Đã chọn. Bấm Lưu trong form để lưu ảnh đại diện.'; },
+  };
   modal('Thông tin bất động sản', `<div class="property-editor-body">` + review + groups + `
     <fieldset>
       <legend>Ảnh/Video</legend>
@@ -336,6 +348,14 @@ function editProp(id, imported=null, review='') {
     const stored = db.properties.find(item => item.id === editorId);
     if (property && !stored) {alert('Không tìm thấy BĐS để lưu.'); return false;}
     propertyEditorData(values);
+    values.receivedAt = values.receivedAt.trim();
+    if (values.receivedAt === propertyReceivedDate(stored?.receivedAt ?? imported?.receivedAt)) {
+      if (stored) delete values.receivedAt;
+      else values.receivedAt = imported?.receivedAt ?? '';
+    } else {
+      values.receivedAt = parsePropertyReceivedDate(values.receivedAt);
+    }
+    if (draftCover !== undefined) values.coverImage = draftCover;
     if (values.layoutOptions && stored?.layoutOptions?.includes('hasLivingRoom')) values.layoutOptions.push('hasLivingRoom');
     if (!values.landUse && stored?.landUse && !propertyLandUseChoice(stored.landUse)) delete values.landUse;
     if (!values.roadAccess && stored?.roadAccess && !propertyRoadAccess.includes(stored.roadAccess)) delete values.roadAccess;
@@ -382,6 +402,15 @@ function editProp(id, imported=null, review='') {
     $('dlg').addEventListener('close', () => reviewPanel?.remove(), {once:true});
   }
   const form = $('dlg').querySelector('form');
+  const receivedDate = form.elements.namedItem('receivedAt');
+  receivedDate.addEventListener('input', () => {
+    if (/^[\d/]*$/.test(receivedDate.value)) {
+      const digits = receivedDate.value.replaceAll('/', '');
+      if (digits.length <= 8) receivedDate.value = [digits.slice(0,2),digits.slice(2,4),digits.slice(4)].filter(Boolean).join('/');
+    }
+    const value = receivedDate.value.trim();
+    receivedDate.setCustomValidity(value && !parsePropertyReceivedDate(value) ? 'Nhập ngày hợp lệ theo dd/mm/yyyy.' : '');
+  });
   const propertyCode = form.elements.namedItem('propertyCode');
   const showDuplicateWarning = setupPropertyCodeWarning(form, editorId);
   setupPropertyHouseFields(form);
@@ -407,8 +436,8 @@ function editProp(id, imported=null, review='') {
     }, {once:true});
   }
   setupSenderDirectory(form, editorId);
-  media = setupInlinePropertyMedia(editorId);
-  previewPropertyAlbum(property, media.canLeave);
+  media = setupInlinePropertyMedia(editorId, editorCover);
+  previewPropertyAlbum(property, media.canLeave, false, editorCover);
   const papers = $('property-documents');
   const receive = $('editor-receive-paper');
   if (receive) receive.onclick = () => openPhoneFileReceiver(property, 'private', () => previewInternalDocuments(property, papers));
@@ -842,7 +871,7 @@ async function findAlbumDuplicates(storage, folder, report) {
   return duplicates;
 }
 
-function setupInlinePropertyMedia(id) {
+function setupInlinePropertyMedia(id, coverSelection) {
   const dlg = $('dlg');
   const saveButton = dlg.querySelector('form button.primary');
   const cancelButton = saveButton.parentElement.querySelector('button[type="button"]');
@@ -912,7 +941,7 @@ function setupInlinePropertyMedia(id) {
         const view = document.createElement('button');
         view.type = 'button';
         view.textContent = file.name;
-        view.onclick = () => openStoredPropertyFile(storage,path,{name:file.name});
+        view.onclick = () => openStoredPropertyFile(storage,path,{name:file.name},group==='marketing'?coverSelection:undefined);
         item.append(view);
         lists[group].append(item);
         lists[group].hidden = false;
@@ -1173,7 +1202,7 @@ function propertyDescriptionSections(property, allFields = false) {
     layoutFeatures: layout,
     senderRole: senderRoleChoice(property.senderRole) || property.senderRole,
     contact: property.contact || uniquePropertyText([property.phone, property.contactZalo, property.contactFacebook]).join(' / '),
-    receivedAt: propertyReceivedTime(property.receivedAt),
+    receivedAt: propertyReceivedDate(property.receivedAt),
     priceVnd: formatVnd(propertyPriceVnd(property)),
     listingContent: property.listingContent ?? property.summary,
     landUse: propertyLandUseChoice(property.landUse) || property.landUse,
@@ -1476,15 +1505,70 @@ function documentTextPreview(value) {
   return pre;
 }
 
-async function openStoredPropertyFile(storage,path,file) {
+function storedPropertyCover(account, id) {
+  const lookup = () => user?.id === account && db.properties.find(item => item.id === id);
+  return {
+    current: () => lookup()?.coverImage,
+    async choose(name) {
+      const property = lookup();
+      if (!property || busy) throw Error('Kho đang bận hoặc BĐS đã thay đổi. Vui lòng thử lại.');
+      property.coverImage = name;
+      if (!await save()) throw Error('Chưa lưu được ảnh đại diện.');
+      const detailCover = $('description-cover');
+      if (detailCover?.dataset.mediaId === id) loadOneThumb(detailCover,account);
+      return 'Đã lưu ảnh đại diện.';
+    },
+  };
+}
+
+async function savePropertyMediaFile(data, name) {
+  if (typeof window.showSaveFilePicker !== 'function') {
+    downloadFile([data], data.type || 'application/octet-stream', name);
+    return 'Đã yêu cầu tải tệp về thiết bị.';
+  }
+  const handle = await window.showSaveFilePicker({id:'property-media', suggestedName:name});
+  const writer = await handle.createWritable();
+  try {
+    await writer.write(data);
+    await writer.close();
+  } catch (error) {
+    await writer.abort().catch(() => {});
+    throw error;
+  }
+  return 'Đã lưu tệp.';
+}
+
+async function openStoredPropertyFile(storage,path,file,coverSelection) {
   let name=propertyDownloadName(file);
   const kind=propertyStoredPreviewKind(file);
+  const media=kind==='image'||kind==='video';
+  const filename=path.slice(path.lastIndexOf('/')+1);
   const viewer=document.createElement('dialog');
   viewer.className='property-file-viewer';
-  viewer.innerHTML='<div class="property-file-header"><h2></h2><div class="toolbar"><button type="button" data-file-download disabled>Tải tệp</button>'+
+  viewer.innerHTML='<div class="property-file-header"><h2></h2><div class="toolbar"><button type="button" data-file-download disabled>'+(media?'Lưu về thiết bị':'Tải tệp')+'</button>'+
+    (kind==='image'&&coverSelection?'<button type="button" data-file-cover></button>':'')+
     '<button type="button" data-file-close autofocus>Đóng</button></div></div><div data-file-body></div><p class="muted" data-file-status role="status">Đang tải tệp…</p>';
   const body=viewer.querySelector('[data-file-body]'), status=viewer.querySelector('[data-file-status]');
   const download=viewer.querySelector('[data-file-download]');
+  const cover=viewer.querySelector('[data-file-cover]');
+  if (cover) {
+    const updateCover=()=>{
+      cover.disabled=coverSelection.current()===filename;
+      cover.textContent=cover.disabled?'✓ Ảnh đại diện':'Chọn làm ảnh đại diện';
+    };
+    updateCover();
+    cover.onclick=async()=>{
+      cover.disabled=true;
+      status.textContent='Đang chọn ảnh đại diện…';
+      try {
+        status.textContent=await coverSelection.choose(filename);
+      } catch (error) {
+        status.textContent=error.message;
+      } finally {
+        updateCover();
+      }
+    };
+  }
   viewer.querySelector('h2').textContent=name;
   viewer.querySelector('[data-file-close]').onclick=()=>viewer.close();
   let objectUrl='';
@@ -1501,7 +1585,17 @@ async function openStoredPropertyFile(storage,path,file) {
     if (error || !data) throw Error(error?.message || 'Không tải được tệp.');
     if (!viewer.open) return;
     download.disabled=false;
-    download.onclick=()=>downloadFile([data],data.type||'application/octet-stream',name);
+    download.onclick=async()=>{
+      if (!media) return downloadFile([data],data.type||'application/octet-stream',name);
+      download.disabled=true;
+      try {
+        status.textContent=await savePropertyMediaFile(data,name);
+      } catch(error) {
+        if(error.name!=='AbortError')status.textContent='Chưa lưu được tệp: '+error.message;
+      } finally {
+        download.disabled=false;
+      }
+    };
     status.textContent='';
     if (kind==='image'||kind==='video'||kind==='pdf') {
       if (kind==='pdf' && !(await data.slice(0,5).text()).startsWith('%PDF-')) throw Error('Tệp PDF không hợp lệ.');
@@ -1578,7 +1672,7 @@ async function openPropertyCover(index, noCover = () => openPropertyMedia(index)
     if(user?.id!==account)return;
     const images=files.filter(file=>propertyStoredPreviewKind(file)==='image');
     const cover=images.find(file=>file.name===property.coverImage)||images[0];
-    if(cover)openStoredPropertyFile(storage,folder+'/'+cover.name,cover);
+    if(cover)openStoredPropertyFile(storage,folder+'/'+cover.name,cover,storedPropertyCover(account,property.id));
     else noCover();
   } catch {
     if(user?.id===account)noCover();
@@ -1662,6 +1756,26 @@ async function openPropertyMedia(index) {
   dlg.innerHTML = '<h2>Ảnh &amp; video bất động sản</h2><fieldset class="album-upload"><legend>Tải ảnh / video lên</legend><div class="album-upload-fields"><label><span id="media-file-label">Chọn ảnh hoặc video</span><input id="media-files" type="file" accept="image/*,video/*" multiple></label><label>Nhóm tài liệu<select id="media-kind"><option value="marketing">Ảnh / video quảng cáo</option><option value="private">Giấy tờ nội bộ</option></select></label></div><button class="primary" id="media-upload">Tải lên</button> <button type="button" id="media-phone">Nhận tệp từ Zalo / Facebook</button></fieldset><div class="toolbar"><button id="media-dedup">Dọn ảnh/video trùng</button><button id="media-close">Đóng</button></div><p id="media-status" role="status"></p><div id="media-list"></div>';
   const status = $('media-status'), list = $('media-list'), kind = $('media-kind'), files = $('media-files'), upload = $('media-upload'), close = $('media-close');
   const storage = client.storage.from(mediaBucket);
+  const savedCover = storedPropertyCover(account,p.id);
+  const updateCoverButtons = () => {
+    for (const button of list.querySelectorAll('[data-album-cover]')) {
+      button.disabled = button.dataset.albumCover === savedCover.current();
+      button.textContent = button.disabled ? '✓ Ảnh đại diện' : 'Chọn đại diện';
+    }
+  };
+  const coverSelection = {
+    current: savedCover.current,
+    async choose(name) {
+      if (working) throw Error('Album đang xử lý tệp. Vui lòng thử lại.');
+      lock(true);
+      try {
+        return await savedCover.choose(name);
+      } finally {
+        lock(false);
+        updateCoverButtons();
+      }
+    },
+  };
   let working = false;
   const dedup = $('media-dedup');
   $('media-phone').onclick=()=>{
@@ -1697,7 +1811,7 @@ async function openPropertyMedia(index) {
           name.className='album-name';name.textContent=propertyDownloadName(f);
           if (f.name.endsWith(phoneFileSuffix)) readPhoneFileName(storage,path,f).then(label=>name.textContent=label);
           const view=document.createElement('button');
-          view.type='button';view.textContent='Mở tệp';view.onclick=()=>openStoredPropertyFile(storage,path,f);
+          view.type='button';view.textContent='Mở tệp';view.onclick=()=>openStoredPropertyFile(storage,path,f,group==='marketing'?coverSelection:undefined);
           if(preview==='image'||(group==='marketing'&&preview==='video')){
             const visual=document.createElement(preview==='image'?'img':'video');
             visual.className='album-image';
@@ -1714,16 +1828,25 @@ async function openPropertyMedia(index) {
           row.append(name);
           const actions=document.createElement('div');
           actions.className='album-actions';actions.append(view);row.append(actions);
-          if(group==='marketing'&&(/^image\//.test(f.metadata?.mimetype||'')||/\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name))){const cover=document.createElement('button');cover.textContent=p.coverImage===f.name?'✓ Ảnh đại diện':'Chọn đại diện';cover.onclick=async()=>{if(working||busy)return;lock(true);try{p.coverImage=f.name;await save();if(db.properties.find(x=>x.id===p.id)?.coverImage!==f.name){status.textContent='Chưa lưu được ảnh đại diện.';return}await refresh();status.textContent='Đã lưu ảnh đại diện.'}finally{lock(false)}};actions.append(cover)}
+          if(group==='marketing'&&preview==='image'){
+            const cover=document.createElement('button');
+            cover.type='button';cover.dataset.albumCover=f.name;
+            cover.onclick=async()=>{
+              try {status.textContent=await coverSelection.choose(f.name);}
+              catch(error){status.textContent=error.message;}
+            };
+            actions.append(cover);
+          }
           const del=document.createElement('button');del.textContent='Xóa';del.onclick=async()=>{
             if(working||!confirm('Xóa tệp này khỏi kho trực tuyến?'))return;
-            lock(true);try{const {error}=await storage.remove([path]);if(error)throw error;if(group==='marketing'&&p.coverImage===f.name){delete p.coverImage;await save()}await refresh();status.textContent='Đã xóa tệp.';}catch(e){status.textContent=e.message;}finally{lock(false);}
+            lock(true);try{const {error}=await storage.remove([path]);if(error)throw error;const property=db.properties.find(item=>item.id===p.id);if(group==='marketing'&&property?.coverImage===f.name){delete property.coverImage;await save()}await refresh();status.textContent='Đã xóa tệp.';}catch(e){status.textContent=e.message;}finally{lock(false);}
           };actions.append(del);grid.append(row);
         }
         if(!data||data.length<100)break;offset+=100;
       }
       if(!count){const empty=document.createElement('p');empty.className='muted';empty.textContent='Chưa có tệp trong album này.';grid.append(empty)}
     }
+    updateCoverButtons();
   }
   dedup.onclick = async () => {
     if (working || busy) return;
@@ -2035,11 +2158,12 @@ async function sharePropertyAt(index,{quickPost=false}={}){
 
 const listingPhotoName = /^[^/\\\u0000-\u001f]+\.(?:jpe?g|png|webp|gif)$/i;
 
-async function previewPropertyAlbum(p, canLeave = () => true, readOnly = false){
+async function previewPropertyAlbum(p, canLeave = () => true, readOnly = false, coverSelection){
  const box=$('property-album-preview');if(!box)return;
  box.replaceChildren();
  if(!p){box.textContent='Chọn ảnh hoặc video để tải lên trước khi lưu BĐS.';return}
  const account=user.id,storage=client.storage.from(mediaBucket),root=account+'/'+p.id+'/marketing';
+ coverSelection ??= storedPropertyCover(account,p.id);
  if(!readOnly){
  const open=document.createElement('button');open.type='button';open.textContent='Mở thư mục ảnh / video';open.style.gridColumn='1/-1';open.onclick=()=>{if(!canLeave()||!confirm('Mở thư mục ảnh? Các chỉnh sửa chưa lưu trong form sẽ không được giữ.'))return;switchPropertyDialog($('dlg'),()=>openPropertyMedia(db.properties.findIndex(x=>x.id===p.id)))};box.append(open);
  }
@@ -2048,7 +2172,7 @@ async function previewPropertyAlbum(p, canLeave = () => true, readOnly = false){
   img.style.cssText='width:100%;height:85px;object-fit:cover;border-radius:8px';
   const trigger=document.createElement('button');trigger.type='button';trigger.className='album-image-open';
   trigger.setAttribute('aria-label','Mở ảnh '+name.textContent);
-  trigger.onclick=()=>openStoredPropertyFile(storage,root+'/'+f.name,f);
+  trigger.onclick=()=>openStoredPropertyFile(storage,root+'/'+f.name,f,coverSelection);
   trigger.append(img);item.append(trigger);
   const signed=await storage.createSignedUrl(root+'/'+f.name,600);
   if(box.isConnected&&user?.id===account&&signed.data?.signedUrl)img.src=signed.data.signedUrl;}else if(propertyStoredPreviewKind(f)==='video'){
