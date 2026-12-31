@@ -262,6 +262,10 @@ function propertyPriceMapMarkup() {
     '<label>Giá đến (VNĐ)<input name="max" inputmode="numeric"></label>'+
     '<button type="reset">Xóa lọc</button></form>'+
     '<p class="muted" data-price-map-status role="status"></p>'+
+    '<div class="toolbar">'+
+    '<label data-mymaps-part-picker hidden>Phần xuất <select data-mymaps-part></select></label>'+
+    '<button type="button" data-mymaps-export disabled>Xuất CSV cho Google My Maps</button>'+
+    '<a href="https://www.google.com/mymaps" target="_blank" rel="noopener noreferrer">Mở Google My Maps</a></div>'+
     '<section class="price-map-average" aria-label="Đơn giá trung bình"><h3>Đơn giá trung bình</h3><ul data-price-map-averages></ul><p class="muted" data-price-map-no-average hidden>Chưa có BĐS đã ghim đủ giá và diện tích trong kết quả lọc.</p></section>'+
     '<div class="price-map-layout"><div><div class="price-map-canvas" aria-label="Bản đồ giá bất động sản" data-price-map-canvas></div>'+
     '<p class="muted" data-price-map-error role="status"></p></div>'+
@@ -277,6 +281,35 @@ function priceMapMatches(row, filters) {
     (filters.max===null||row.price>0&&row.price<=filters.max);
 }
 
+// Leave one of the 2,000 rows allowed by My Maps for the column headers.
+const myMapsRowsPerFile = 1999;
+
+function priceMapCsv(rows) {
+  const header = ['Tên ghim', 'Mã BĐS', 'Vĩ độ', 'Kinh độ', 'Loại BĐS', 'Tỉnh / Thành phố',
+    'Xã / Phường', 'Trục đường', 'KDC', 'Giá bán (VNĐ)', 'Đơn giá (VNĐ/m²)',
+    'Diện tích tính đơn giá (m²)', 'Loại diện tích', 'Bề ngang (m)', 'Pháp lý'];
+  const records = rows.map(row => {
+    const property = row.property;
+    const unit = row.unit === null ? null : Math.round(row.unit);
+    const title = [property.propertyCode, row.type, unit === null ? null : formatVnd(unit) + '/m²']
+      .filter(Boolean).join(' · ');
+    const width = Number(String(property.width ?? '').replace(',', '.'));
+    return [title, property.propertyCode, row.point.lat, row.point.lng, row.type, row.province,
+      row.ward, row.street, row.neighborhood, row.price > 0 ? row.price : null, unit,
+      row.size?.area, row.size?.label, Number.isFinite(width) && width > 0 ? width : null,
+      legalType(property.legal) || property.legal];
+  });
+  function cell(value) {
+    if (value == null) return '';
+    if (typeof value === 'number') return String(value);
+    const text = String(value);
+    // Keep inventory text from being evaluated as a formula in spreadsheets.
+    const safe = /^(?:\s*[=+\-@＝＋－＠]|[\t\r\n])/.test(text) ? "'" + text : text;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  }
+  return '\uFEFF' + [header, ...records].map(record => record.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
 function mountPropertyPriceMap(properties) {
   const canvas=document.querySelector('[data-price-map-canvas]');
   const form=document.querySelector('[data-price-map-filters]');
@@ -287,6 +320,18 @@ function mountPropertyPriceMap(properties) {
   const unpinned=document.querySelector('[data-price-map-unpinned]');
   const averageList=document.querySelector('[data-price-map-averages]');
   const noAverage=document.querySelector('[data-price-map-no-average]');
+  const exportButton=document.querySelector('[data-mymaps-export]');
+  const partSelect=document.querySelector('[data-mymaps-part]');
+  const partPicker=document.querySelector('[data-mymaps-part-picker]');
+  let exportRows=[];
+  exportButton.onclick=()=>{
+    const part=Number(partSelect.value) || 0;
+    const start=part*myMapsRowsPerFile;
+    const batch=exportRows.slice(start,start+myMapsRowsPerFile);
+    if (!batch.length) return;
+    const suffix=exportRows.length>myMapsRowsPerFile?'-phan-'+(part+1):'';
+    downloadFile([priceMapCsv(batch)],'text/csv;charset=utf-8','Tuan-Land60-Ban-do-gia'+suffix+'.csv');
+  };
   const rows=properties.map(property=>{
     const location=savedLocation(property);
     const size=propertyUnitArea(property);
@@ -343,11 +388,22 @@ function mountPropertyPriceMap(properties) {
     const [min,max]=parsed;
     if (invalid || min!==null&&max!==null&&min>max) {
       status.textContent='Kiểm tra lại khoảng giá. Nhập số nguyên VNĐ và giá từ không lớn hơn giá đến.';
+      exportButton.disabled=true;
+      exportRows=[];
+      partPicker.hidden=true;
       return;
     }
     const shown=rows.filter(row=>priceMapMatches(row,{...filters,min,max}));
     const pinned=shown.filter(row=>row.point);
     const absent=shown.filter(row=>!row.point);
+    exportRows=pinned;
+    exportButton.disabled=!pinned.length;
+    const parts=Math.ceil(pinned.length/myMapsRowsPerFile);
+    partPicker.hidden=parts<2;
+    const selectedPart=Number(partSelect.value);
+    partSelect.replaceChildren(...Array.from({length:parts},(_,part)=>new Option(
+      (part+1)+' / '+parts,String(part))));
+    if (selectedPart<parts) partSelect.value=String(selectedPart);
     listed.replaceChildren();
     missing.replaceChildren();
     markers?.clearLayers();
