@@ -101,6 +101,20 @@ function propertyType(value) {
   return '';
 }
 
+function propertyUnitArea(property) {
+  const type = propertyType(property.type);
+  const land = Number(String(property.landArea ?? '').replace(',', '.'));
+  const floor = Number(String(property.floorArea ?? '').replace(',', '.'));
+  if (type === 'Nhà' || type === 'Chung cư') return floor > 0 && Number.isFinite(floor) ? {area:floor, label:'sàn'} : null;
+  if (land > 0 && Number.isFinite(land)) return {area:land, label:'đất'};
+  return type === 'Kho xưởng' && floor > 0 && Number.isFinite(floor) ? {area:floor, label:'sàn'} : null;
+}
+
+function propertyUnitPrice(price, size) {
+  const unit = price > 0 && size ? price / size.area : null;
+  return Number.isFinite(unit) ? unit : null;
+}
+
 function legalType(value) {
   const key = lookupKey(value);
   if (/^(?:so(?: hong| do)? rieng|shr)$/.test(key)) return 'Sổ riêng';

@@ -227,20 +227,6 @@ function setupPropertyMapEditor(form, property) {
   };
 }
 
-function priceMapArea(property) {
-  const type=propertyType(property.type);
-  const land=Number(String(property.landArea??'').replace(',','.'));
-  const floor=Number(String(property.floorArea??'').replace(',','.'));
-  if (type==='Nhà'||type==='Chung cư') return floor>0&&Number.isFinite(floor) ? {area:floor,label:'sàn'} : null;
-  if (land>0&&Number.isFinite(land)) return {area:land,label:'đất'};
-  return type==='Kho xưởng'&&floor>0&&Number.isFinite(floor) ? {area:floor,label:'sàn'} : null;
-}
-
-function priceMapUnitPrice(price,size) {
-  const unit=price>0&&size ? price/size.area : null;
-  return Number.isFinite(unit)?unit:null;
-}
-
 function priceMapAverages(rows) {
   const groups=new Map();
   for(const row of rows) {
@@ -303,10 +289,10 @@ function mountPropertyPriceMap(properties) {
   const noAverage=document.querySelector('[data-price-map-no-average]');
   const rows=properties.map(property=>{
     const location=savedLocation(property);
-    const size=priceMapArea(property);
+    const size=propertyUnitArea(property);
     const price=propertyPriceVnd(property);
     return {property,province:location.province,ward:location.ward,type:propertyType(property.type)||'Chưa phân loại',
-      street:property.street,neighborhood:property.neighborhood,price,size,unit:priceMapUnitPrice(price,size),
+      street:property.street,neighborhood:property.neighborhood,price,size,unit:propertyUnitPrice(price,size),
       point:mapCoordinates(property.mapLocation?.lat,property.mapLocation?.lng)};
   });
   for (const key of ['province','ward','type','street','neighborhood']) {

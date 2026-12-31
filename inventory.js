@@ -130,7 +130,7 @@ function inventoryMissingFields(property, type = propertyType(property.type)) {
   if (!type) missing.unshift('Loại bất động sản');
   if (!mapCoordinates(property.mapLocation?.lat,property.mapLocation?.lng)) {
     missing.push('Chưa ghim Google Maps');
-  } else if (!priceMapUnitPrice(values.priceVnd,priceMapArea(property))) {
+  } else if (!propertyUnitPrice(values.priceVnd,propertyUnitArea(property))) {
     missing.push('Chưa đủ giá hoặc diện tích để tính đơn giá trên bản đồ');
   }
   return missing;
@@ -1146,7 +1146,19 @@ function propertyLastUpdate(property) {
   return Date.parse(property.updatedAt || '') || Date.parse(property.createdAt || '') || 0;
 }
 
-function propertyCard(property, index, duplicates, inDescription = false) {
+function inventoryHotProperties(properties) {
+  const candidates = [];
+  for (const property of properties) {
+    if (property.status !== 'Đang bán' || !['Nhà', 'Đất'].includes(propertyType(property.type))) continue;
+    const size = propertyUnitArea(property);
+    const unit = propertyUnitPrice(propertyPriceVnd(property), size);
+    if (unit !== null) candidates.push([property, {unit, label:size.label}]);
+  }
+  candidates.sort(([,a], [,b]) => a.unit - b.unit);
+  return new Map(candidates.slice(0, 5));
+}
+
+function propertyCard(property, index, duplicates, {inDescription = false, hot} = {}) {
   const price = formatVnd(propertyPriceVnd(property)) || 'Chưa có giá';
   const type = propertyType(property.type) || property.type || 'Chưa phân loại';
   const ward = savedLocation(property).ward || property.ward || '—';
@@ -1154,7 +1166,8 @@ function propertyCard(property, index, duplicates, inDescription = false) {
     (inDescription ? 'id="description-cover"' : 'onclick="openPropertyCover('+index+')"')+
     ' aria-label="'+'Mở ảnh đại diện'+'">Chưa có ảnh</button>';
   return '<div class="inventory-product-card"><div class="inventory-product-cover">'+thumb+
-    inventoryCodeCell(property.propertyCode,duplicates)+'</div><div class="inventory-product-info"><strong class="inventory-product-price">'+esc(price)+'</strong>'+
+    inventoryCodeCell(property.propertyCode,duplicates)+'</div><div class="inventory-product-info"><div class="inventory-product-price-row"><strong class="inventory-product-price">'+esc(price)+'</strong>'+
+    (hot ? '<span class="inventory-hot-badge">HOT</span></div><small class="muted">'+esc(formatVnd(Math.round(hot.unit)))+'/m² '+esc(hot.label)+'</small>' : '</div>')+
     '<span>Loại SP <b>'+esc(type)+'</b></span><span>Xã/Phường <b>'+esc(ward)+'</b></span>'+
     (inDescription ? '' : '<div class="inventory-product-actions"><button type="button" onclick="viewPropertyDescription('+index+')">Thông tin BĐS</button></div>')+
     '</div></div>';
@@ -1179,6 +1192,7 @@ function inventoryRoadMatches(property, criteria) {
 
 function inventoryProductRows() {
   const duplicates = duplicatePropertyCodeKeys(db.properties);
+  const hot = inventoryHotProperties(db.properties);
   const items = db.properties.map((p, index) => ({p, index})).filter(({p}) =>
     parcelMatch(p) && priceMatch(p) && inventoryRoadMatches(p,inventoryRoadFilters) && quickInventoryLocationMatch(p, neighborhoodFilter, streetFilter) &&
     searchProperty(p,q) && (!filter || p.status === filter) &&
@@ -1186,7 +1200,7 @@ function inventoryProductRows() {
   items.sort((first,second) =>
     (priceSort ? compareInventoryPrices(first.p,second.p,priceSort) : 0) ||
     propertyLastUpdate(second.p)-propertyLastUpdate(first.p));
-  return '<div class="inventory-product-list">'+items.map(({p,index}) => propertyCard(p,index,duplicates)).join('')+'</div>';
+  return '<div class="inventory-product-list">'+items.map(({p,index}) => propertyCard(p,index,duplicates,{hot:hot.get(p)})).join('')+'</div>';
 }
 
 function propertyDescriptionSections(property, allFields = false) {
@@ -1233,10 +1247,15 @@ function switchPropertyDialog(dialog, openNext) {
 function compactPropertyFacts(property) {
   const fields = new Map(propertyDescriptionSections(property).flatMap(([, items]) =>
     items.map(field => [field.key, field.value])));
+  const area = [
+    ['Tên đường', fields.get('street')],
+    ['KDC', fields.get('neighborhood')],
+    ['Xã/phường', fields.get('ward')],
+    ['Tỉnh/thành phố', fields.get('province')],
+  ];
   const blocks = [
     ['Vị trí & thửa đất', [
       ['Hướng nhà / đất', fields.get('direction')],
-      ['Khu vực', uniquePropertyText(['neighborhood','street','province'].map(key=>fields.get(key))).join(' · ')],
       ['Tờ / thửa', [fields.get('mapSheet')&&'Tờ '+fields.get('mapSheet'),fields.get('parcel')&&'Thửa '+fields.get('parcel')].filter(Boolean).join(' · ')],
       ['Diện tích', [
         fields.get('landArea')&&'Đất '+fields.get('landArea')+' m²',
@@ -1270,11 +1289,11 @@ function compactPropertyFacts(property) {
   ];
   let article = fields.get('listingContent') || '';
   if (article === buildPropertySocialDraft(property)) article = '';
-  return {blocks,more,contact,article,drawbacks:fields.get('drawbacks')};
+  return {blocks,area,more,contact,article,drawbacks:fields.get('drawbacks')};
 }
 
-function compactPropertyFactList(rows) {
-  const filled = rows.filter(([, value]) => value);
+function compactPropertyFactList(rows, includeEmpty = false) {
+  const filled = includeEmpty ? rows : rows.filter(([, value]) => value);
   if (!filled.length) return '';
   return '<dl class="property-fact-list">'+filled.map(([label,value]) =>
     '<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';
@@ -1285,16 +1304,18 @@ function viewPropertyDescription(index) {
   const property = db.properties[index];
   if (!property) return;
   const dialog = $('dlg');
-  const {blocks,more,contact,article,drawbacks} = compactPropertyFacts(property);
+  const {blocks,area,more,contact,article,drawbacks} = compactPropertyFacts(property);
+  const hot = inventoryHotProperties(db.properties).get(property);
   const googleMaps=propertyGoogleMapsHref(property.mapLocation);
   const summary = blocks.map(([title,rows], index) => {
-    const list = compactPropertyFactList(rows);
+    const areaList = index === 0 ? '<div class="property-area-summary"><h4>Khu vực</h4>'+compactPropertyFactList(area,true)+'</div>' : '';
+    const list = areaList+compactPropertyFactList(rows);
     return list ? '<section class="property-detail-facts property-detail-facts-'+index+'"><h3>'+esc(title)+'</h3>'+list+'</section>' : '';
   }).join('');
   const disclosure = (label, content) => content ? '<details><summary>'+esc(label)+'</summary>'+content+'</details>' : '';
   dialog.innerHTML = '<div class="property-detail compact-property-detail">'+
     '<div class="property-detail-header"><h2>Thông tin BĐS</h2></div>'+
-    propertyCard(property,index,duplicatePropertyCodeKeys(db.properties),true)+
+    propertyCard(property,index,duplicatePropertyCodeKeys(db.properties),{inDescription:true,hot})+
     '<div class="property-fact-grid">'+summary+'</div>'+
     disclosure('Vị trí - Tiện ích',compactPropertyFactList(more))+
     disclosure('Thông tin cần chú ý',drawbacks?'<p class="property-description">'+esc(drawbacks)+'</p>':'')+
