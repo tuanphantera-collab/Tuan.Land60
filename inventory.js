@@ -25,7 +25,7 @@ const propertySections = [
     ['mapSheet', 'Số tờ'], ['parcel', 'Số thửa'],
     ['landArea', 'Diện tích đất (m²)', 'number'],
     ['width', 'Ngang (m)', 'number'],
-    ['direction', 'Hướng nhà / đất', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
+    ['direction', 'Hướng', ['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam']],
   ]],
   ['Pháp lý', [
     ['legal', 'Pháp lý', legalTypes], ['landUse', 'Mục đích sử dụng', propertyLandUses], ['constructionCompletion', 'Hoàn công nhà', propertyYesNo],
@@ -1255,7 +1255,7 @@ function compactPropertyFacts(property) {
   ];
   const blocks = [
     ['Vị trí & thửa đất', [
-      ['Hướng nhà / đất', fields.get('direction')],
+      ['Hướng', fields.get('direction')],
       ['Tờ / thửa', [fields.get('mapSheet')&&'Tờ '+fields.get('mapSheet'),fields.get('parcel')&&'Thửa '+fields.get('parcel')].filter(Boolean).join(' · ')],
       ['Diện tích', [
         fields.get('landArea')&&'Đất '+fields.get('landArea')+' m²',
