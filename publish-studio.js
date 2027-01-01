@@ -1,4 +1,4 @@
-/* Quản lý đăng tin (v2.3.58) for Tuan.Land60
+/* Quản lý đăng tin (v2.3.59) for Tuan.Land60
  * Strictly sourced 100% from Kho Hàng BĐS (db.properties + Supabase Storage property-media):
  *   Step 1: Kế hoạch đăng tin tuần (2 bài/ngày – 12 bài/tuần/tài khoản, Thứ 2 → Thứ 7)
  *   Step 2: Lựa chọn sản phẩm BĐS (đề xuất 12 SP/tuần từ kho; lọc theo Đầu nguồn, Loại SP, Đơn vị hành chính & Tất cả)
@@ -393,9 +393,12 @@
             <button type="button" onclick="qldtShiftWeek(-7)">← Tuần trước</button>
             <strong>Thứ 2 ${formatDDMMYYYY(weekStart)} – Thứ 7 ${formatDDMMYYYY(weekEnd)}</strong>
             <button type="button" onclick="qldtShiftWeek(7)">Tuần sau →</button>
+            <button type="button" onclick="qldtTriggerImportWeeklyPack()">📥 Nạp gói tuần (.json)</button>
+            <input id="qldt-pack-json-input" type="file" accept=".json,application/json" hidden onchange="qldtImportWeeklyPackJson(this)">
             <button type="button" class="primary" onclick="go('Lựa chọn sản phẩm BĐS')">Bước 2: Lựa chọn sản phẩm BĐS →</button>
           </div>
         </div>
+        ${qldtState.statusMsg ? `<p class="muted" role="status" style="margin:6px 0 12px;color:#0f5132;font-weight:600">${esc(qldtState.statusMsg)}</p>` : ''}
 
         <dl class="inventory-stats">
           <div><dt>Sản phẩm BĐS đã chọn tuần</dt><dd>${audit.filledSlots}/12</dd></div>
@@ -514,11 +517,14 @@
             <p class="muted">Tuần <strong>${formatDDMMYYYY(weekStart)} – ${formatDDMMYYYY(weekEnd)}</strong> · Chỉ chọn sản phẩm đang có trong <strong>Kho Hàng BĐS</strong>. Đã chọn: <strong>${selectedSet.size}/12 mã</strong>.</p>
           </div>
           <div class="toolbar">
+            <button type="button" onclick="qldtTriggerImportWeeklyPack()">📥 Nạp gói tuần (.json)</button>
+            <input id="qldt-pack-json-input" type="file" accept=".json,application/json" hidden onchange="qldtImportWeeklyPackJson(this)">
             <button type="button" class="primary" onclick="qldtAutoSuggest12()">Đề xuất tự động 12 SP từ kho</button>
             <button type="button" onclick="qldtClearWeekSlots()" ${selectedSet.size ? '' : 'disabled'}>Xóa chọn tuần này</button>
             <button type="button" class="primary" onclick="go('Tạo nội dung & Video')" ${selectedSet.size ? '' : 'disabled'}>Bước 3: Tạo nội dung & Video →</button>
           </div>
         </div>
+        ${qldtState.statusMsg ? `<p class="muted" role="status" style="margin:6px 0 12px;color:#0f5132;font-weight:600">${esc(qldtState.statusMsg)}</p>` : ''}
 
         <fieldset>
           <legend>Bộ lọc sản phẩm trong Kho Hàng BĐS (Đầu nguồn · Loại SP · Đơn vị hành chính · Tất cả)</legend>
@@ -835,6 +841,7 @@
             <p class="muted">Xuất toàn bộ bài viết (Profile / Page / YouTube) và kịch bản Video tuần này ra 1 tệp văn bản để kiểm duyệt hoặc sao chép nhanh.</p>
             <div class="toolbar">
               <button type="button" ${audit.filledSlots ? '' : 'disabled'} onclick="qldtDownloadMarkdownBrief()">Tải bản tổng hợp (.md)</button>
+              <button type="button" ${audit.filledSlots ? '' : 'disabled'} onclick="qldtExportWeeklyPackJson()">Sao lưu gói tuần (.json)</button>
             </div>
           </div>
         </div>
@@ -1322,6 +1329,173 @@
       out.push(pk.video.caption || '', '', pk.video.script || '', '---', '');
     }
     downloadFile(['\uFEFF' + out.join('\n')], 'text/markdown;charset=utf-8', `TongHop_ChoDang_${weekStart}.md`);
+  };
+
+  window.qldtTriggerImportWeeklyPack = () => {
+    const el = $('qldt-pack-json-input');
+    if (el) { el.value = ''; el.click(); }
+  };
+
+  window.qldtImportWeeklyPackJson = async input => {
+    if (!user || busy) return;
+    const file = input?.files?.[0];
+    if (!file) return;
+    try {
+      const raw = await file.text();
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.items) || !data.items.length) {
+        return alert('Tệp JSON không đúng định dạng gói tuần (thiếu danh sách sản phẩm).');
+      }
+      const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(String(data.weekStart || '')) ? data.weekStart : getCurrentWeekStart();
+      const plan = ensureWeeklyPlan(weekStart);
+      let matchedKho = 0;
+      let addedNew = 0;
+      let mediaMapped = 0;
+
+      for (let idx = 0; idx < Math.min(12, data.items.length); idx++) {
+        const entry = data.items[idx];
+        const src = entry.property || {};
+        const targetCode = propertyCodeText(src.propertyCode || entry.code || '');
+        const targetKey = propertyCodeKey(targetCode);
+        if (!targetKey) continue;
+
+        let prop = db.properties.find(x => propertyCodeKey(x.propertyCode) === targetKey);
+        if (prop) {
+          matchedKho++;
+          // Never overwrite existing Kho fields (owner, phone, price, mapLocation); only fill missing public fields or fix BH26299 width=5
+          if (targetKey === 'bh26299' && (!prop.width || String(prop.width).trim() === '14')) {
+            prop.width = '5';
+          }
+          if (!prop.publicAmenities && src.publicAmenities) prop.publicAmenities = src.publicAmenities;
+          if (!prop.publishHighlights && src.publishHighlights) prop.publishHighlights = src.publishHighlights;
+          if (!prop.publishConnectivity && src.publishConnectivity) prop.publishConnectivity = src.publishConnectivity;
+        } else {
+          addedNew++;
+          prop = {
+            id: typeof uid === 'function' ? uid() : ('qldt_' + Date.now() + '_' + idx),
+            propertyCode: targetCode,
+            type: src.type || 'Nhà',
+            province: src.province || 'Đồng Nai',
+            ward: src.ward || '',
+            neighborhood: src.neighborhood || '',
+            street: src.street || '',
+            landArea: src.landArea || '',
+            width: src.width || '',
+            floorArea: src.floorArea || '',
+            floors: src.floors || '',
+            structure: src.structure || '',
+            bedrooms: src.bedrooms || '',
+            bathrooms: src.bathrooms || '',
+            direction: src.direction || '',
+            legal: src.legal || '',
+            landUse: src.landUse || '',
+            constructionCompletion: src.constructionCompletion || '',
+            condition: src.condition || '',
+            furnishing: src.furnishing || '',
+            roadAccess: src.roadAccess || '',
+            roadWidth: src.roadWidth || '',
+            roadConnection: src.roadConnection || '',
+            priceVnd: src.priceVnd || '',
+            status: src.status || 'Đang bán',
+            publicAmenities: src.publicAmenities || '',
+            publishHighlights: src.publishHighlights || '',
+            publishConnectivity: src.publishConnectivity || '',
+            listingContent: src.listingContent || '',
+          };
+          db.properties.push(prop);
+        }
+
+        const pk = getPropertyPack(prop);
+        const incomingPk = entry.publishPack || {};
+        for (const acc of ARTICLE_ACCOUNTS) {
+          const inArt = incomingPk.articles?.[acc.key];
+          if (inArt) {
+            if (inArt.title) pk.articles[acc.key].title = inArt.title;
+            if (inArt.body) pk.articles[acc.key].body = inArt.body;
+          }
+        }
+        if (incomingPk.video) {
+          if (incomingPk.video.title) pk.video.title = incomingPk.video.title;
+          if (incomingPk.video.caption) pk.video.caption = incomingPk.video.caption;
+          if (incomingPk.video.script) pk.video.script = incomingPk.video.script;
+        }
+        pk.approved = false;
+
+        // Auto-map real photos/videos already stored in Supabase Storage for this property (Kho-only)
+        const media = await loadPropertyKhoMedia(prop.id);
+        const imgs = media.images.map(x => x.name);
+        if (imgs.length >= 9 && !pk.articles.profile.photos.length && !pk.articles.page.photos.length && !pk.articles.youtube.photos.length) {
+          const per = Math.min(5, Math.floor(imgs.length / 3));
+          pk.articles.profile.photos = imgs.slice(0, per);
+          pk.articles.page.photos = imgs.slice(per, per * 2);
+          pk.articles.youtube.photos = imgs.slice(per * 2, per * 3);
+          mediaMapped++;
+        } else if (imgs.length > 0 && !pk.articles.profile.photos.length) {
+          pk.articles.profile.photos = imgs.slice(0, Math.min(5, imgs.length));
+          if (imgs.length >= 6) pk.articles.page.photos = imgs.slice(3, 6);
+          mediaMapped++;
+        }
+        if (!pk.video.cloudFile && media.videos.length) {
+          pk.video.cloudFile = media.videos[0].name;
+        }
+
+        const slotIdx = Number.isInteger(entry.slotIndex) && entry.slotIndex >= 0 && entry.slotIndex < 12 ? entry.slotIndex : idx;
+        plan.slots[slotIdx] = prop.id;
+      }
+
+      plan.updatedAt = vnNowText();
+      qldtState.weekStart = weekStart;
+      qldtState.activeSlotIndex = 0;
+      qldtState.statusMsg = `Đã nạp tuần ${formatDDMMYYYY(weekStart)} – ${formatDDMMYYYY(addDaysYmd(weekStart, 5))}: ${matchedKho} mã khớp sẵn trong Kho + ${addedNew} mã mới bổ sung (tự ghép ảnh/video Kho cho ${mediaMapped} mã). Mời kiểm tra 36 bài viết & 12 kịch bản video!`;
+      await save();
+    } catch (err) {
+      alert('Không thể nạp gói tuần JSON: ' + err.message);
+    } finally {
+      if (input) input.value = '';
+    }
+  };
+
+  window.qldtExportWeeklyPackJson = () => {
+    const weekStart = getCurrentWeekStart();
+    const audit = auditWeeklyPack(weekStart);
+    const items = audit.slotSummaries.filter(s => s.property).map(s => {
+      const p = s.property;
+      return {
+        slotIndex: s.meta.index,
+        dateYmd: s.meta.dateYmd,
+        dateVN: s.meta.dateVN,
+        weekday: s.meta.weekday,
+        shift: s.meta.shift,
+        property: {
+          propertyCode: propertyCodeText(p.propertyCode),
+          type: propertyType(p.type) || p.type || '',
+          province: savedLocation(p).province || p.province || 'Đồng Nai',
+          ward: savedLocation(p).ward || p.ward || '',
+          neighborhood: p.neighborhood || '',
+          street: p.street || '',
+          landArea: p.landArea || '',
+          width: p.width || '',
+          floorArea: p.floorArea || '',
+          structure: p.structure || '',
+          bedrooms: p.bedrooms || '',
+          bathrooms: p.bathrooms || '',
+          direction: p.direction || '',
+          legal: p.legal || '',
+          priceVnd: String(propertyPriceVnd(p) || p.priceVnd || ''),
+          status: p.status || 'Đang bán',
+          publicAmenities: p.publicAmenities || '',
+        },
+        publishPack: getPropertyPack(p),
+      };
+    });
+    const payload = {
+      schema: 'tuan-land60-weekly-pack-v1',
+      weekStart,
+      fixedContact: FIXED_CONTACT,
+      exportedAt: new Date().toISOString(),
+      items,
+    };
+    downloadFile([JSON.stringify(payload, null, 2)], 'application/json;charset=utf-8', `Goi_Tuan_${weekStart}.json`);
   };
 
   // Expose helpers for embedded Video Studio
