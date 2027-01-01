@@ -1,11 +1,9 @@
-/* Publish Studio for Tuan.Land60 (v2.3.56)
- * Integrates:
- * - 3 Forms (FORM NHÀ, FORM ĐẤT, FORM CĂN HỘ) — area & width only, NO length, no old-data reuse, zero fabrication
- * - Short Facebook & Zalo drafts with location-based title and fixed contact "0911.616.171 – Tuấn Phan" (draft only, never auto-posts)
- * - 3–5 real photos selector per property (synced with Supabase Storage marketing folder)
- * - Approval mode before batch export
- * - 2 posts/day scheduler for distinct approved products
- * - Batch Excel (.xlsx) & CSV (.csv UTF-8 BOM) & ZIP export for VDBSP (14 cols, row 3+) & Vshorts (12 cols, row 4+)
+/* Quản lý đăng tin (v2.3.58) for Tuan.Land60
+ * Strictly sourced 100% from Kho Hàng BĐS (db.properties + Supabase Storage property-media):
+ *   Step 1: Kế hoạch đăng tin tuần (2 bài/ngày – 12 bài/tuần/tài khoản, Thứ 2 → Thứ 7)
+ *   Step 2: Lựa chọn sản phẩm BĐS (đề xuất 12 SP/tuần từ kho; lọc theo Đầu nguồn, Loại SP, Đơn vị hành chính & Tất cả)
+ *   Step 3: Tạo nội dung bài viết (3 bản khác nhau + 3 bộ 3–5 ảnh khác nhau cho Profile / Page / YouTube) & Tạo Video (4 nền tảng: Reel, Thước Phim, Short, TikTok)
+ *   Step 4: Tổng hợp & Xuất bản chờ đăng (Vshorts 36 bài, Vshorts 12 Video, VDBSP 12 tin — Excel/CSV/ZIP; chỉ xuất chờ đăng, không tự động đăng)
  */
 (() => {
   const FIXED_CONTACT = typeof publicPropertyContact !== 'undefined' ? publicPropertyContact : '0911.616.171 – Tuấn Phan';
@@ -13,44 +11,45 @@
   const MIN_PHOTOS = 3;
   const MAX_PHOTOS = 5;
 
-  const FORM_META = {
-    nha: { id: 'nha', label: 'FORM NHÀ', dbType: 'Nhà', subHint: 'Nhà phố, nhà 1 trệt 2 lầu, biệt thự...' },
-    dat: { id: 'dat', label: 'FORM ĐẤT', dbType: 'Đất', subHint: 'Đất thổ cư, đất nền KDC, đất mặt tiền...' },
-    can_ho: { id: 'can_ho', label: 'FORM CĂN HỘ', dbType: 'Chung cư', subHint: 'Căn hộ chung cư, Studio, 2PN, Shophouse...' },
-  };
+  const ARTICLE_ACCOUNTS = [
+    { key: 'profile', code: 'NB-FBCN', label: 'Profile (FB cá nhân)', accountName: 'Tuấn Phan' },
+    { key: 'page', code: 'NB-FP', label: 'Page (Fanpage)', accountName: 'Nhà ở Biên Hòa (@nhaobienhoa.tuanphan)' },
+    { key: 'youtube', code: 'NB-YT', label: 'YouTube (Tab Bài đăng)', accountName: 'Nhà ở Biên Hòa (@nhaobienhoa)' },
+  ];
 
-  const PUBLISH_STATUS = {
-    draft: { label: 'Nháp', cls: 'ps-badge-draft' },
-    pending: { label: 'Chờ duyệt', cls: 'ps-badge-pending' },
-    approved: { label: 'Đã duyệt', cls: 'ps-badge-approved' },
-    revision: { label: 'Cần chỉnh sửa', cls: 'ps-badge-revision' },
-  };
+  const VIDEO_PLATFORMS = [
+    { key: 'reel', code: 'NB-FBCN', label: 'Reel (FB cá nhân)', accountName: 'Tuấn Phan' },
+    { key: 'thuocphim', code: 'NB-FP', label: 'Thước Phim (Fanpage)', accountName: 'Nhà ở Biên Hòa (@nhaobienhoa.tuanphan)' },
+    { key: 'short', code: 'NB-YT', label: 'Short (YouTube)', accountName: 'Nhà ở Biên Hòa (@nhaobienhoa)' },
+    { key: 'tiktok', code: 'NB-TT', label: 'TikTok', accountName: 'Tuấn Phan | Nhà ở Biên Hoà (@tuanphan.nhaobienhoa)' },
+  ];
 
-  const psState = {
-    subtab: 'compose', // compose | review
-    mode: 'new', // new | existing
-    formGroup: 'nha',
-    selectedPropertyId: '',
-    draftChannel: 'facebook',
-    draftValues: null,
-    photosCache: new Map(), // propertyId -> [{ name, signedUrl }]
-    photosLoading: false,
-    reviewFilter: 'pending_all',
-    reviewActiveId: '',
-    reviewChecked: new Set(),
-    // Schedule & Export state (2 independent channels: vshorts & vdbsp, weekly Mon-Sun)
-    scheduleChannel: 'vshorts', // vshorts (Nhóm kênh Nhà ở Biên Hòa) | vdbsp (Website)
-    scheduleStart: '',
-    exportTarget: 'vshorts', // vshorts | vdbsp
-    exportMode: 'schedule', // schedule | selected
-    exportStart: '',
-    exportEnd: '',
-    exportSelectedIds: new Set(),
-    exportPriceMode: 'per_m2', // per_m2 | total
-    exportContentSource: 'facebook', // facebook | zalo
+  const DAY_NAMES_6 = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+
+  const qldtState = {
+    weekStart: '', // Monday YYYY-MM-DD
+    // Step 2 filters
+    filterOwnerRole: '', // '' | 'Chủ' | 'Môi giới'
+    filterOwnerName: '', // '' | exact owner name
+    filterType: '',      // '' | 'Nhà' | 'Đất' | 'Chung cư' | 'Kho xưởng'
+    filterWard: '',      // '' | ward name
+    filterSearch: '',
+    // Step 3 workspace
+    activeSlotIndex: 0,
+    contentSubMode: 'articles', // 'articles' | 'video'
+    activeArticleAccount: 'profile', // 'profile' | 'page' | 'youtube'
+    mediaCache: new Map(), // propertyId -> { images: [{name, signedUrl}], videos: [{name, signedUrl}] }
+    mediaLoadingId: '',
+    // Step 4 export config
+    exportFolder: 'D:\\VSHORTS_NHOBH',
+    exportPriceMode: 'per_m2',
     exportImageSep: ';',
-    exportFolder: 'D:\\VDBSP',
+    statusMsg: '',
   };
+
+  function ymdToday() {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+  }
 
   function vnNowText() {
     const fmt = new Intl.DateTimeFormat('vi-VN', {
@@ -62,1458 +61,1276 @@
     return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}`;
   }
 
-  function ymdToday() {
-    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-  }
-
   function addDaysYmd(ymd, delta) {
     const [y, m, d] = ymd.split('-').map(Number);
     return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
   }
 
-  function vnDateLabel(ymd) {
-    const [y, m, d] = ymd.split('-').map(Number);
-    const wd = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-    return { ddmm: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`, wd };
+  function getMondayYmd(baseYmd) {
+    const base = baseYmd || ymdToday();
+    const [y, m, d] = base.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const day = dt.getUTCDay();
+    dt.setUTCDate(dt.getUTCDate() + (day === 0 ? 1 : 1 - day));
+    return dt.toISOString().slice(0, 10);
   }
 
-  function inferFormGroup(property) {
-    if (property?.publishFormGroup && FORM_META[property.publishFormGroup]) return property.publishFormGroup;
-    const t = typeof propertyType === 'function' ? propertyType(property?.type) : String(property?.type || '');
-    if (t === 'Đất') return 'dat';
-    if (t === 'Chung cư') return 'can_ho';
-    return 'nha';
+  function formatDDMMYYYY(ymd) {
+    const [y, m, d] = ymd.split('-');
+    return `${d}/${m}/${y}`;
   }
 
-  function blankDraftForm(formGroup = 'nha') {
-    // STRICT: Always 100% blank — NEVER reuses data from any previous product!
-    return {
-      id: '',
-      formGroup,
-      propertyCode: '',
-      subType: '',
-      ward: '',
-      street: '',
-      neighborhood: '',
-      locationHighlight: '',
-      landArea: '',
-      width: '',
-      // STRICT: NO length field!
-      floorArea: '',
-      floors: '',
-      structure: '',
-      bedrooms: '',
-      bathrooms: '',
-      landUse: '',
-      direction: '',
-      legal: '',
-      constructionCompletion: '',
-      roadWidth: '',
-      roadAccess: '',
-      roadConnection: '',
-      condition: '',
-      furnishing: '',
-      towerFloor: '',
-      viewDirection: '',
-      priceInput: '',
-      priceUnit: 'ty',
-      priceNote: '',
-      highlights: '',
-      amenities: '',
-      connectivity: '',
-      listingTitle: '',
-      listingContent: '',
-      zaloDraft: '',
-      selectedListingPhotos: [],
-      publishStatus: 'draft',
-      publishReviewNote: '',
-    };
+  function getCurrentWeekStart() {
+    if (!qldtState.weekStart) qldtState.weekStart = getMondayYmd();
+    return qldtState.weekStart;
   }
 
-  function propertyToDraftForm(p) {
-    const fg = inferFormGroup(p);
-    const loc = typeof savedLocation === 'function' ? savedLocation(p) : { ward: p.ward || '' };
-    const priceVnd = typeof propertyPriceVnd === 'function' ? propertyPriceVnd(p) : null;
-    let priceInput = '';
-    let priceUnit = 'ty';
-    if (priceVnd && priceVnd > 0) {
-      if (priceVnd >= 1e9) {
-        priceInput = String(Number((priceVnd / 1e9).toFixed(3)));
-        priceUnit = 'ty';
-      } else {
-        priceInput = String(Number((priceVnd / 1e6).toFixed(1)));
-        priceUnit = 'trieu';
-      }
+  function build12SlotsMeta(weekStart) {
+    const slots = [];
+    for (let dayIdx = 0; dayIdx < 6; dayIdx++) {
+      const dateYmd = addDaysYmd(weekStart, dayIdx);
+      const dateVN = formatDDMMYYYY(dateYmd);
+      const weekday = DAY_NAMES_6[dayIdx];
+      slots.push({ index: dayIdx * 2, key: `${dateYmd}_morning`, dateYmd, dateVN, weekday, shift: 'morning', shiftLabel: 'Sáng (09:10)' });
+      slots.push({ index: dayIdx * 2 + 1, key: `${dateYmd}_afternoon`, dateYmd, dateVN, weekday, shift: 'afternoon', shiftLabel: 'Chiều (15:10)' });
     }
-    const selPhotos = Array.isArray(p.selectedListingPhotos)
-      ? p.selectedListingPhotos.slice()
-      : (p.listingPhoto ? [p.listingPhoto] : []);
-
-    return {
-      id: p.id,
-      formGroup: fg,
-      propertyCode: propertyCodeText(p.propertyCode || ''),
-      subType: p.publishSubType || '',
-      ward: loc.ward || p.ward || '',
-      street: p.street || '',
-      neighborhood: p.neighborhood || '',
-      locationHighlight: p.publishLocationHighlight || '',
-      landArea: fg === 'can_ho' ? String(p.floorArea || p.landArea || '') : String(p.landArea || ''),
-      width: String(p.width || ''),
-      floorArea: fg === 'nha' ? String(p.floorArea || '') : '',
-      floors: String(p.floors || ''),
-      structure: p.structure || '',
-      bedrooms: String(p.bedrooms || ''),
-      bathrooms: String(p.bathrooms || ''),
-      landUse: p.landUse || '',
-      direction: p.direction || '',
-      legal: p.legal || '',
-      constructionCompletion: p.constructionCompletion || '',
-      roadWidth: String(p.roadWidth || ''),
-      roadAccess: p.roadAccess || '',
-      roadConnection: p.roadConnection || '',
-      condition: p.condition || '',
-      furnishing: p.furnishing || '',
-      towerFloor: p.publishTowerFloor || '',
-      viewDirection: p.publishViewDirection || '',
-      priceInput,
-      priceUnit,
-      priceNote: p.publishPriceNote || '',
-      highlights: p.publishHighlights || '',
-      amenities: p.publishAmenities || p.publicAmenities || '',
-      connectivity: p.publishConnectivity || '',
-      listingTitle: p.listingTitle || '',
-      listingContent: p.listingContent || '',
-      zaloDraft: p.zaloDraft || '',
-      selectedListingPhotos: selPhotos,
-      publishStatus: p.publishStatus || 'draft',
-      publishReviewNote: p.publishReviewNote || '',
-    };
+    return slots;
   }
 
-  function parsePriceToVnd(valStr, unit) {
-    const num = Number(String(valStr || '').replace(',', '.').trim());
-    if (!Number.isFinite(num) || num <= 0) return null;
-    if (unit === 'ty') return Math.round(num * 1e9);
-    if (unit === 'trieu') return Math.round(num * 1e6);
-    return Math.round(num);
+  function ensureWeeklyPlan(weekStart) {
+    if (!db.weeklyPublishPlans || typeof db.weeklyPublishPlans !== 'object') {
+      db.weeklyPublishPlans = {};
+    }
+    if (!db.weeklyPublishPlans[weekStart] || !Array.isArray(db.weeklyPublishPlans[weekStart].slots)) {
+      db.weeklyPublishPlans[weekStart] = {
+        weekStart,
+        slots: Array(12).fill(''), // 12 property IDs (Mon AM .. Sat PM)
+        updatedAt: '',
+      };
+    }
+    const slots = db.weeklyPublishPlans[weekStart].slots;
+    while (slots.length < 12) slots.push('');
+    if (slots.length > 12) slots.length = 12;
+    return db.weeklyPublishPlans[weekStart];
   }
 
-  function formatShortPrice(valStr, unit) {
-    const clean = String(valStr || '').trim();
-    if (!clean) return '';
-    if (unit === 'trieu') return `${clean} triệu`;
-    return `${clean} tỷ`;
+  function getPropertyPack(p) {
+    if (!p.publishPack || typeof p.publishPack !== 'object') {
+      p.publishPack = {
+        articles: {
+          profile: { title: '', body: '', photos: [] },
+          page: { title: '', body: '', photos: [] },
+          youtube: { title: '', body: '', photos: [] },
+        },
+        video: { title: '', caption: '', script: '', cloudFile: '' },
+        approved: false,
+        approvedAt: '',
+      };
+    }
+    if (!p.publishPack.articles) p.publishPack.articles = {};
+    for (const acc of ARTICLE_ACCOUNTS) {
+      if (!p.publishPack.articles[acc.key]) p.publishPack.articles[acc.key] = { title: '', body: '', photos: [] };
+      if (!Array.isArray(p.publishPack.articles[acc.key].photos)) p.publishPack.articles[acc.key].photos = [];
+    }
+    if (!p.publishPack.video) p.publishPack.video = { title: '', caption: '', script: '', cloudFile: '' };
+    return p.publishPack;
   }
 
-  function splitLines(txt) {
-    return String(txt || '')
+  function formatPriceShortFromKho(p) {
+    const vnd = typeof propertyPriceVnd === 'function' ? propertyPriceVnd(p) : null;
+    if (!vnd || vnd <= 0) return '';
+    if (vnd >= 1e9) {
+      const ty = Number((vnd / 1e9).toFixed(3));
+      return `${String(ty).replace('.', ',')} tỷ`;
+    }
+    const tr = Number((vnd / 1e6).toFixed(1));
+    return `${String(tr).replace('.', ',')} triệu`;
+  }
+
+  function splitCleanLines(text) {
+    return String(text || '')
       .split(/\r?\n/)
       .map(s => s.replace(/^[-•▪️*+]\s*/, '').trim())
       .filter(Boolean);
   }
 
-  // Zero-fabrication draft builder: ONLY includes fields explicitly entered by user
-  function buildBienHoaDrafts(f) {
-    const fg = f.formGroup || 'nha';
-    const typeLabel = String(f.subType || '').trim() || (fg === 'nha' ? 'Nhà phố' : fg === 'dat' ? 'Đất thổ cư' : 'Căn hộ');
-    const priceShort = formatShortPrice(f.priceInput, f.priceUnit);
+  // Strictly builds 3 distinct articles + 1 video script from Kho Hàng BĐS fields ONLY (zero fabrication, NO length!)
+  function generateKhoContentForProperty(p) {
+    const loc = typeof savedLocation === 'function' ? savedLocation(p) : { ward: p.ward || '', province: p.province || '' };
+    const pType = (typeof propertyType === 'function' ? propertyType(p.type) : String(p.type || '')) || 'BĐS';
+    const isLand = pType === 'Đất';
+    const isApt = pType === 'Chung cư';
+    const noun = isLand ? 'lô đất' : isApt ? 'căn hộ' : 'căn nhà';
+    const priceShort = formatPriceShortFromKho(p);
+    const wardText = loc.ward || p.ward || '';
+    const locParts = [p.neighborhood, p.street, wardText].filter(Boolean);
+    const locShort = locParts.join(', ') || 'Biên Hòa';
 
-    const locParts = [];
-    if (String(f.locationHighlight || '').trim()) locParts.push(f.locationHighlight.trim());
-    else if (String(f.neighborhood || '').trim()) locParts.push(f.neighborhood.trim());
-    else if (String(f.street || '').trim()) locParts.push(f.street.trim());
-    if (String(f.ward || '').trim()) {
-      const w = f.ward.trim();
-      if (!locParts.join(' ').toLowerCase().includes(w.toLowerCase())) locParts.push(w);
-    }
-    const locCore = locParts.length ? locParts.join(', ') : 'Biên Hòa';
-
-    const titleSegments = [];
-    if (priceShort) titleSegments.push(priceShort.toUpperCase());
-    const descriptor = [typeLabel, fg === 'nha' ? String(f.structure || '').trim() : ''].filter(Boolean).join(' ');
-    titleSegments.push(`${descriptor} ${locCore}`.toUpperCase());
-
-    const hooks = [];
-    if (String(f.landArea || '').trim()) hooks.push(`${String(f.landArea).trim()}M²`);
-    if (String(f.width || '').trim()) hooks.push(`NGANG ${String(f.width).trim()}M`);
-    if (hooks.length) titleSegments.push(hooks.join(', '));
-    const title = titleSegments.join(' – ');
-
-    const fullLocParts = [];
-    for (const part of [f.locationHighlight, f.neighborhood, f.street, f.ward]) {
-      const s = String(part || '').trim();
-      if (s && !fullLocParts.some(x => x.toLowerCase() === s.toLowerCase())) fullLocParts.push(s);
-    }
-    if (fullLocParts.length) fullLocParts.push('Đồng Nai');
-    const locationLine = fullLocParts.join(', ');
-
-    const specs = [];
-    const area = String(f.landArea || '').trim();
-    const width = String(f.width || '').trim();
     // STRICT: ONLY area & width — NEVER length!
-    if (area || width) {
-      const parts = [];
-      if (area) parts.push(`${fg === 'can_ho' ? 'Diện tích' : 'Diện tích đất'}: ${area}m²`);
-      if (width) parts.push(`bề ngang ${width}m`);
-      if (fg === 'nha' && String(f.floorArea || '').trim()) parts.push(`sàn ${String(f.floorArea).trim()}m²`);
-      specs.push(parts.join(', ') + '.');
-    }
-
-    if (fg === 'nha') {
-      const house = [];
-      if (String(f.structure || '').trim()) house.push(f.structure.trim());
-      if (String(f.bedrooms || '').trim()) house.push(`${String(f.bedrooms).trim()} phòng ngủ`);
-      if (String(f.bathrooms || '').trim()) house.push(`${String(f.bathrooms).trim()} WC`);
-      if (house.length) specs.push(`Kết cấu: ${house.join(', ')}.`);
-    } else if (fg === 'dat') {
-      if (String(f.landUse || '').trim()) specs.push(`Mục đích sử dụng: ${f.landUse.trim()}.`);
-    } else if (fg === 'can_ho') {
-      const apt = [];
-      if (String(f.towerFloor || '').trim()) apt.push(f.towerFloor.trim());
-      if (String(f.bedrooms || '').trim()) apt.push(`${String(f.bedrooms).trim()} PN`);
-      if (String(f.bathrooms || '').trim()) apt.push(`${String(f.bathrooms).trim()} WC`);
-      if (String(f.viewDirection || '').trim()) apt.push(`view ${f.viewDirection.trim()}`);
-      if (apt.length) specs.push(`Thông tin căn: ${apt.join(', ')}.`);
-    }
-
-    const road = [
-      String(f.roadAccess || '').trim(),
-      String(f.roadWidth || '').trim() ? `rộng ${String(f.roadWidth).trim()}m` : '',
-      String(f.roadConnection || '').trim() ? `đường ${String(f.roadConnection).trim().toLowerCase()}` : '',
-    ].filter(Boolean);
-    if (road.length) specs.push(`Đường trước BĐS: ${road.join(', ')}.`);
-
-    const legalLine = [
-      String(f.direction || '').trim() ? `Hướng ${f.direction.trim()}` : '',
-      String(f.legal || '').trim(),
-      f.constructionCompletion === 'Có' ? 'đã hoàn công' : '',
-      String(f.condition || '').trim(),
-      String(f.furnishing || '').trim() ? `nội thất ${f.furnishing.trim().toLowerCase()}` : '',
-    ].filter(Boolean);
-    if (legalLine.length) specs.push(legalLine.join(' · ') + '.');
-
-    const highlights = splitLines(f.highlights);
-    const amenities = splitLines(f.amenities);
-    const connectivity = splitLines(f.connectivity);
-
-    // Facebook short draft
-    const fb = [`🔥 ${title}`];
-    if (locationLine) fb.push('', `📍 Vị trí: ${locationLine}.`);
-    if (specs.length) {
-      fb.push('', fg === 'nha' ? '🔹 THÔNG TIN CĂN NHÀ' : fg === 'dat' ? '🔹 THÔNG TIN LÔ ĐẤT' : '🔹 THÔNG TIN CĂN HỘ');
-      specs.forEach(s => fb.push(`▪️ ${s}`));
-    }
-    if (highlights.length) {
-      fb.push('', '🌟 ĐIỂM MẠNH NỔI BẬT');
-      highlights.forEach(h => fb.push(`▪️ ${h}`));
-    }
-    if (amenities.length || connectivity.length) {
-      fb.push('', '📍 TIỆN ÍCH & KẾT NỐI');
-      amenities.forEach(a => fb.push(`▪️ ${a}`));
-      connectivity.forEach(c => fb.push(`▪️ ${c}`));
-    }
-    fb.push('');
-    if (priceShort) {
-      fb.push(`💰 GIÁ BÁN: ${priceShort.toUpperCase()}${String(f.priceNote || '').trim() ? ` (${f.priceNote.trim()})` : ''}`);
-    }
-    fb.push(`☎️ Liên hệ: ${FIXED_CONTACT}`);
-
-    // Zalo compact draft
-    const zalo = [title];
-    if (locationLine) zalo.push(`📍 ${locationLine}`);
-    specs.forEach(s => zalo.push(`- ${s}`));
-    if (highlights.length) zalo.push(`✨ Điểm mạnh: ${highlights.join('; ')}`);
-    if (amenities.length) zalo.push(`🏫 Tiện ích: ${amenities.join('; ')}`);
-    if (connectivity.length) zalo.push(`🚗 Kết nối: ${connectivity.join('; ')}`);
-    if (priceShort) zalo.push(`💰 Giá: ${priceShort}${String(f.priceNote || '').trim() ? ` (${f.priceNote.trim()})` : ''}`);
-    zalo.push(`☎️ ${FIXED_CONTACT}`);
-
-    return { title, facebookDraft: fb.join('\n'), zaloDraft: zalo.join('\n') };
-  }
-
-  function evaluatePropertyReadiness(p) {
-    const fg = inferFormGroup(p);
-    const loc = typeof savedLocation === 'function' ? savedLocation(p) : { ward: p.ward || '' };
-    const areaVal = fg === 'can_ho' ? (p.floorArea || p.landArea) : p.landArea;
+    const areaVal = isApt ? (p.floorArea || p.landArea) : p.landArea;
     const widthVal = p.width;
-    const priceVnd = typeof propertyPriceVnd === 'function' ? propertyPriceVnd(p) : null;
-    const photos = Array.isArray(p.selectedListingPhotos)
-      ? p.selectedListingPhotos.filter(Boolean)
-      : (p.listingPhoto ? [p.listingPhoto] : []);
-    const body = String(p.listingContent || '').trim();
-    const title = String(p.listingTitle || '').trim();
+    const areaPieces = [];
+    if (areaVal) areaPieces.push(`${isApt ? 'diện tích' : 'diện tích đất'} ${areaVal}m²`);
+    if (widthVal) areaPieces.push(`bề ngang ${widthVal}m`);
+    if (!isApt && !isLand && p.floorArea) areaPieces.push(`diện tích sàn ${p.floorArea}m²`);
+    const dtStr = areaPieces.join(', ');
 
-    const checks = [
-      { key: 'code', ok: Boolean(propertyCodeText(p.propertyCode)), label: 'Có mã sản phẩm riêng' },
-      { key: 'location', ok: Boolean(loc.ward || p.ward) && Boolean(p.street || p.neighborhood || p.publishLocationHighlight), label: 'Có vị trí & phường/xã' },
-      {
-        key: 'area',
-        ok: fg === 'can_ho' ? Boolean(areaVal) : Boolean(areaVal && widthVal),
-        label: fg === 'can_ho' ? 'Có diện tích căn hộ (m²)' : 'Có diện tích đất & bề ngang (không hỏi chiều dài)',
-      },
-      { key: 'price', ok: Boolean(priceVnd && priceVnd > 0), label: 'Có giá bán' },
-      { key: 'draft', ok: Boolean(title && body && body.includes(FIXED_CONTACT)), label: `Có tiêu đề & bản nháp chứa "${FIXED_CONTACT}"` },
-      { key: 'photos', ok: photos.length >= MIN_PHOTOS && photos.length <= MAX_PHOTOS, label: `Đã chọn ${MIN_PHOTOS}–${MAX_PHOTOS} ảnh thực tế (hiện ${photos.length})` },
-    ];
-    const missing = checks.filter(c => !c.ok).map(c => c.label);
+    const structPieces = [
+      p.structure,
+      p.bedrooms ? `${p.bedrooms} phòng ngủ` : '',
+      p.bathrooms ? `${p.bathrooms} WC` : '',
+    ].filter(Boolean).join(', ');
+
+    const roadPieces = [
+      p.roadAccess,
+      p.roadWidth ? `rộng ${p.roadWidth}m` : '',
+      p.roadConnection ? `đường ${String(p.roadConnection).toLowerCase()}` : '',
+    ].filter(Boolean).join(', ');
+
+    const legalPieces = [
+      p.direction ? `Hướng ${p.direction}` : '',
+      p.legal,
+      p.landUse,
+      p.constructionCompletion === 'Có' ? 'đã hoàn công' : '',
+      p.condition,
+      p.furnishing ? `nội thất ${String(p.furnishing).toLowerCase()}` : '',
+    ].filter(Boolean).join(' · ');
+
+    const amenitiesLines = splitCleanLines(p.publicAmenities || p.publishAmenities || '');
+    const highlightLines = splitCleanLines(p.publishHighlights || '');
+    const connectLines = splitCleanLines(p.publishConnectivity || '');
+    const noteLines = splitCleanLines(p.drawbacks || '');
+
+    const titleCore = [
+      priceShort ? priceShort.toUpperCase() : '',
+      `${pType.toUpperCase()}${p.structure ? ' ' + p.structure.toUpperCase() : ''} ${locShort.toUpperCase()}`,
+      widthVal ? `NGANG ${widthVal}M` : (areaVal ? `${areaVal}M²` : ''),
+    ].filter(Boolean).join(' – ');
+
+    // 1. PROFILE (NB-FBCN - Tuấn Phan): personal consultation voice
+    const profileTitle = [priceShort ? priceShort.toUpperCase() : '', `${pType} tại ${locShort}`].filter(Boolean).join(' – ');
+    const profileBody = [
+      `Chia sẻ anh chị một ${noun} đang có trong kho tại ${locShort}:`,
+      dtStr || structPieces ? `- Thông số thực tế: ${[dtStr, structPieces].filter(Boolean).join('; ')}.` : '',
+      legalPieces || roadPieces ? `- Pháp lý & hạ tầng: ${[legalPieces, roadPieces ? `Đường trước BĐS ${roadPieces}` : ''].filter(Boolean).join('. ')}.` : '',
+      highlightLines.length ? `- Điểm nổi bật: ${highlightLines.join('; ')}.` : '',
+      (amenitiesLines.length || connectLines.length) ? `- Vị trí & tiện ích: ${[...amenitiesLines, ...connectLines].join('; ')}.` : '',
+      noteLines.length ? `- Lưu ý thực tế: ${noteLines.join('; ')}.` : '',
+      priceShort ? `Giá chào hiện tại ${priceShort}. Anh chị cần xem ${noun} thực tế gọi hoặc nhắn em: ☎️ ${FIXED_CONTACT}.` : `Anh chị cần xem ${noun} thực tế gọi hoặc nhắn em: ☎️ ${FIXED_CONTACT}.`,
+    ].filter(Boolean).join('\n\n');
+
+    // 2. PAGE (NB-FP - Nhà ở Biên Hòa): structured brand listing
+    const pageLines = [`🔥 ${titleCore}`, '', `📍 Vị trí: ${[...locParts, loc.province || 'Đồng Nai'].filter(Boolean).join(', ')}.`];
+    if (dtStr || structPieces || legalPieces || roadPieces) {
+      pageLines.push('', isLand ? '🔹 THÔNG TIN LÔ ĐẤT' : isApt ? '🔹 THÔNG TIN CĂN HỘ' : '🔹 THÔNG TIN CĂN NHÀ');
+      if (dtStr) pageLines.push(`▪️ ${dtStr.charAt(0).toUpperCase() + dtStr.slice(1)}.`);
+      if (structPieces) pageLines.push(`▪️ Kết cấu: ${structPieces}.`);
+      if (legalPieces) pageLines.push(`▪️ ${legalPieces}.`);
+      if (roadPieces) pageLines.push(`▪️ Đường trước BĐS: ${roadPieces}.`);
+    }
+    if (highlightLines.length) {
+      pageLines.push('', '🌟 ĐIỂM MẠNH NỔI BẬT');
+      highlightLines.forEach(h => pageLines.push(`▪️ ${h}.`));
+    }
+    if (amenitiesLines.length || connectLines.length) {
+      pageLines.push('', '📍 TIỆN ÍCH & KẾT NỐI');
+      amenitiesLines.forEach(a => pageLines.push(`▪️ ${a}.`));
+      connectLines.forEach(c => pageLines.push(`▪️ ${c}.`));
+    }
+    pageLines.push('');
+    if (priceShort) pageLines.push(`💰 GIÁ BÁN: ${priceShort.toUpperCase()}.`);
+    pageLines.push(`☎️ Liên hệ: ${FIXED_CONTACT}.`);
+    const pageBody = pageLines.join('\n');
+
+    // 3. YOUTUBE (NB-YT - Community Post): search-friendly compact summary
+    const ytTag = wardText ? `[${wardText.replace(/^Phường\s+/i, '').toUpperCase()}]` : '[BIÊN HÒA]';
+    const ytTitle = `${ytTag} ${pType} ${p.neighborhood || p.street || wardText}${areaVal ? ` – ${areaVal}m²` : ''}${widthVal ? `, ngang ${widthVal}m` : ''}${priceShort ? ` – ${priceShort}` : ''}`;
+    const ytBody = [
+      ytTitle,
+      `✅ Vị trí: ${locShort}.`,
+      (dtStr || structPieces || legalPieces) ? `✅ Thông số thật: ${[dtStr, structPieces, legalPieces].filter(Boolean).join(' · ')}.` : '',
+      (roadPieces || amenitiesLines.length) ? `✅ Đường & tiện ích: ${[roadPieces, ...amenitiesLines.slice(0, 2)].filter(Boolean).join(' · ')}.` : '',
+      `${priceShort ? `💰 Giá: ${priceShort}. ` : ''}Mời anh chị xem video thực tế tại mục Shorts kênh Nhà ở Biên Hòa!`,
+      `☎️ ${FIXED_CONTACT}`,
+    ].filter(Boolean).join('\n');
+
+    // 4. VIDEO (Reel / Thước Phim / Short / TikTok)
+    const videoTitle = `${priceShort ? priceShort.toUpperCase() + ' · ' : ''}${pType} ${locShort}`;
+    const videoCaption = [
+      `🏡 ${videoTitle}`,
+      `📍 ${[locShort, dtStr, roadPieces].filter(Boolean).join(' · ')}`,
+      [priceShort ? `💰 Giá ${priceShort}` : '', p.legal || ''].filter(Boolean).join(' · '),
+      `☎️ Liên hệ xem thực tế: ${FIXED_CONTACT}`,
+      `#NhaOBienHoa #TuanPhan #BatDongSanBienHoa${propertyCodeText(p.propertyCode) ? ' #' + propertyCodeText(p.propertyCode) : ''}`,
+    ].filter(Boolean).join('\n');
+
+    const videoScript = [
+      `[00-04s | Vị trí]: ${priceShort ? priceShort + ' – ' : ''}${pType} tại ${locShort}.`,
+      (dtStr || structPieces) ? `[04-10s | Thông số thật]: ${[dtStr, structPieces, p.legal].filter(Boolean).join(', ')}.` : '',
+      (highlightLines.length || amenitiesLines.length || roadPieces) ? `[10-16s | Điểm mạnh & tiện ích]: ${[highlightLines[0], roadPieces ? 'Đường ' + roadPieces : '', amenitiesLines[0]].filter(Boolean).join('. ')}.` : '',
+      `[16-20s | Liên hệ]: ${priceShort ? 'Giá ' + priceShort + '. ' : ''}Liên hệ xem thực tế: ${FIXED_CONTACT}.`,
+    ].filter(Boolean).join('\n');
+
     return {
-      checks,
-      missing,
-      selectedPhotos: photos,
-      selectedPhotoCount: photos.length,
-      ready: missing.length === 0,
+      profile: { title: profileTitle, body: profileBody },
+      page: { title: titleCore, body: pageBody },
+      youtube: { title: ytTitle, body: ytBody },
+      video: { title: videoTitle, caption: videoCaption, script: videoScript },
     };
   }
 
-  async function loadPropertyMarketingPhotos(propertyId, force = false) {
-    if (!propertyId || !user || !client) return [];
-    if (!force && psState.photosCache.has(propertyId)) return psState.photosCache.get(propertyId);
-    psState.photosLoading = true;
+  async function loadPropertyKhoMedia(propertyId, force = false) {
+    if (!propertyId || !user || !client) return { images: [], videos: [] };
+    if (!force && qldtState.mediaCache.has(propertyId)) return qldtState.mediaCache.get(propertyId);
+    qldtState.mediaLoadingId = propertyId;
     const storage = client.storage.from(mediaBucket);
     const root = `${user.id}/${propertyId}/marketing`;
     try {
-      const { data, error } = await storage.list(root, { limit: 100, sortBy: { column: 'created_at', order: 'asc' } });
+      const { data, error } = await storage.list(root, { limit: 150, sortBy: { column: 'created_at', order: 'asc' } });
       if (error) throw error;
       const isImg = f => /^image\//.test(f.metadata?.mimetype || '') || /\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(f.name);
-      const imgFiles = (data || []).filter(f => f.id && isImg(f));
-      const results = [];
-      for (const f of imgFiles) {
-        const { data: signed } = await storage.createSignedUrl(`${root}/${f.name}`, 1800);
-        results.push({ name: f.name, signedUrl: signed?.signedUrl || '' });
+      const isVid = f => /^video\//.test(f.metadata?.mimetype || '') || /\.(mp4|mov|webm|m4v)$/i.test(f.name);
+      const files = (data || []).filter(f => f.id);
+      const images = [];
+      const videos = [];
+      for (const f of files) {
+        if (isImg(f)) {
+          const { data: signed } = await storage.createSignedUrl(`${root}/${f.name}`, 1800);
+          images.push({ name: f.name, signedUrl: signed?.signedUrl || '' });
+        } else if (isVid(f)) {
+          const { data: signed } = await storage.createSignedUrl(`${root}/${f.name}`, 1800);
+          videos.push({ name: f.name, signedUrl: signed?.signedUrl || '' });
+        }
       }
-      psState.photosCache.set(propertyId, results);
-      return results;
+      const res = { images, videos };
+      qldtState.mediaCache.set(propertyId, res);
+      return res;
     } catch {
-      return [];
+      return { images: [], videos: [] };
     } finally {
-      psState.photosLoading = false;
+      if (qldtState.mediaLoadingId === propertyId) qldtState.mediaLoadingId = '';
     }
   }
 
-  function getMondayYmd(ymdStr) {
-    const base = ymdStr || ymdToday();
-    const [y, m, d] = base.split('-').map(Number);
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    const day = dt.getUTCDay();
-    dt.setUTCDate(dt.getUTCDate() + (day === 0 ? -6 : 1 - day));
-    return dt.toISOString().slice(0, 10);
+  function normalizeSig(text) {
+    return String(text || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\d]+/gu, ' ').trim();
   }
 
-  function ensureWeeklySchedule() {
-    if (!db.weeklySchedule || typeof db.weeklySchedule !== 'object') {
-      db.weeklySchedule = { vshorts: {}, vdbsp: {} };
-    }
-    if (!db.weeklySchedule.vshorts) db.weeklySchedule.vshorts = {};
-    if (!db.weeklySchedule.vdbsp) db.weeklySchedule.vdbsp = {};
-    return db.weeklySchedule;
-  }
+  function auditWeeklyPack(weekStart) {
+    const plan = ensureWeeklyPlan(weekStart);
+    const slotsMeta = build12SlotsMeta(weekStart);
+    const seenCodes = new Set();
+    const seenContents = new Set();
+    const seenPhotos = new Set();
+    let filledSlots = 0, approvedSlots = 0, totalArticlesReady = 0, totalVideosReady = 0;
+    let codeDup = 0, contentDup = 0, photoDup = 0;
 
-  function normalizeContentSig(p) {
-    return `${p?.listingTitle || ''}\n${p?.listingContent || ''}`
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/\p{M}/gu, '')
-      .replace(/[^\p{L}\d]+/gu, ' ')
-      .trim();
-  }
+    const slotSummaries = slotsMeta.map(meta => {
+      const pid = plan.slots[meta.index] || '';
+      const p = pid ? db.properties.find(x => x.id === pid) : null;
+      if (!p) return { meta, property: null, readyArticles: 0, readyPhotos: 0, hasVideo: false, approved: false };
+      filledSlots++;
+      const pack = getPropertyPack(p);
+      const codeKey = propertyCodeKey(p.propertyCode) || p.id;
+      if (seenCodes.has(codeKey)) codeDup++; else seenCodes.add(codeKey);
 
-  function getPhotoSet(p) {
-    const arr = Array.isArray(p?.selectedListingPhotos) ? p.selectedListingPhotos : [];
-    return new Set(arr.map(x => String(x || '').toLowerCase().trim()).filter(Boolean));
-  }
-
-  // Strict 3-layer anti-duplicate check: BĐS code + Content + Images within the week on the same channel
-  function checkWeeklyConflict(channel, dateKey, shift, candidate) {
-    const ws = ensureWeeklySchedule();
-    const chanDays = ws[channel] || {};
-    const monday = getMondayYmd(dateKey);
-    const weekDates = Array.from({ length: 7 }, (_, i) => addDaysYmd(monday, i));
-    const candCode = propertyCodeKey(candidate.propertyCode);
-    const candContent = normalizeContentSig(candidate);
-    const candPhotos = getPhotoSet(candidate);
-
-    for (const d of weekDates) {
-      const day = chanDays[d];
-      if (!day) continue;
-      for (const sh of ['morning', 'afternoon']) {
-        if (d === dateKey && sh === shift) continue;
-        const slot = day[sh];
-        const pid = typeof slot === 'string' ? slot : slot?.id;
-        if (!pid) continue;
-        const other = db.properties.find(x => x.id === pid);
-        if (!other) continue;
-        const where = d === dateKey ? `ca ${sh === 'morning' ? 'Sáng' : 'Chiều'} cùng ngày ${vnDateLabel(d).ddmm}` : `${vnDateLabel(d).wd} (${vnDateLabel(d).ddmm})`;
-
-        if (other.id === candidate.id || (candCode && propertyCodeKey(other.propertyCode) === candCode)) {
-          return `Trùng MÃ BĐS (${propertyCodeText(candidate.propertyCode)}) với ${where}.`;
+      let readyArt = 0;
+      let readyPh = 0;
+      for (const acc of ARTICLE_ACCOUNTS) {
+        const a = pack.articles[acc.key];
+        const hasBody = Boolean(a.body && a.body.includes(FIXED_CONTACT));
+        const pCnt = (a.photos || []).length;
+        if (hasBody) {
+          readyArt++;
+          totalArticlesReady++;
+          const sig = normalizeSig(a.title + '\n' + a.body);
+          if (sig) { if (seenContents.has(sig)) contentDup++; else seenContents.add(sig); }
         }
-        const otherContent = normalizeContentSig(other);
-        if (candContent && otherContent && candContent === otherContent) {
-          return `Trùng NỘI DUNG bài viết với mã ${propertyCodeText(other.propertyCode)} ở ${where}.`;
-        }
-        const otherPhotos = getPhotoSet(other);
-        for (const ph of candPhotos) {
-          if (otherPhotos.has(ph)) {
-            return `Trùng HÌNH ẢNH (${ph}) với mã ${propertyCodeText(other.propertyCode)} ở ${where}.`;
-          }
+        if (pCnt >= MIN_PHOTOS && pCnt <= MAX_PHOTOS) readyPh++;
+        for (const ph of (a.photos || [])) {
+          const phKey = `${p.id}/${String(ph).toLowerCase()}`;
+          if (seenPhotos.has(phKey)) photoDup++; else seenPhotos.add(phKey);
         }
       }
-    }
-    return null;
-  }
-
-  function auditWeeklyChannel(channel, weekDates) {
-    const ws = ensureWeeklySchedule();
-    const chanDays = ws[channel] || {};
-    const codes = new Set(), contents = new Set(), photos = new Set();
-    let total = 0, codeDup = 0, contentDup = 0, photoDup = 0;
-    for (const d of weekDates) {
-      for (const sh of ['morning', 'afternoon']) {
-        const slot = chanDays[d]?.[sh];
-        const pid = typeof slot === 'string' ? slot : slot?.id;
-        if (!pid) continue;
-        const p = db.properties.find(x => x.id === pid);
-        if (!p) continue;
-        total++;
-        const code = propertyCodeKey(p.propertyCode) || p.id;
-        if (codes.has(code)) codeDup++; else codes.add(code);
-        const sig = normalizeContentSig(p);
-        if (sig) { if (contents.has(sig)) contentDup++; else contents.add(sig); }
-        let overlap = false;
-        for (const ph of getPhotoSet(p)) {
-          if (photos.has(ph)) overlap = true; else photos.add(ph);
-        }
-        if (overlap) photoDup++;
-      }
-    }
-    return { total, codeDup, contentDup, photoDup };
-  }
-
-  // Build VDBSP (14 cols, row 3+) or Vshorts (12 cols, row 4+) export rows
-  function buildStudioExportRows(entries, target, options) {
-    const isVshorts = target === 'vshorts';
-    const headers = isVshorts
-      ? ['Quận/huyện', 'Xã/phường', 'Tên đường phố', 'diện tích (m2)', 'Số tầng', 'Giá (triệu/m2)', 'Tiêu đề', 'Nội dung', 'Số điện thoại', 'Ảnh', 'Chiều dài', 'Chiều rộng']
-      : ['Ngày đăng', 'Ca đăng', 'Quận/Huyện', 'Xã/Phường', 'Đường phố', 'Diện tích m²', 'Số tầng', 'Giá (triệu/m²)', 'Tiêu đề', 'Nội dung', 'Điện thoại', 'Ảnh', 'Chiều dài (m)', 'Chiều rộng (m)'];
-
-    const rows = entries.map(entry => {
-      const p = entry.property;
-      const fg = inferFormGroup(p);
-      const loc = typeof savedLocation === 'function' ? savedLocation(p) : { ward: p.ward || '' };
-      const areaNum = Number(String(fg === 'can_ho' ? (p.floorArea || p.landArea || '') : (p.landArea || '')).replace(',', '.'));
-      const areaVal = Number.isFinite(areaNum) && areaNum > 0 ? areaNum : '';
-      const widthNum = Number(String(p.width || '').replace(',', '.'));
-      const widthVal = Number.isFinite(widthNum) && widthNum > 0 ? widthNum : '';
-      const priceVnd = typeof propertyPriceVnd === 'function' ? propertyPriceVnd(p) : null;
-      let priceExport = '';
-      if (priceVnd && priceVnd > 0) {
-        if (options.priceMode === 'total') {
-          priceExport = Number((priceVnd / 1e9).toFixed(3)) + ' tỷ';
-        } else if (areaVal) {
-          priceExport = Number((priceVnd / areaVal / 1e6).toFixed(2));
-        }
-      }
-      const generated = buildBienHoaDrafts(propertyToDraftForm(p));
-      const title = String(p.listingTitle || '').trim() || generated.title;
-      let content = options.contentSource === 'zalo'
-        ? (String(p.zaloDraft || '').trim() || generated.zaloDraft)
-        : (String(p.listingContent || '').trim() || generated.facebookDraft);
-      if (!content.includes(FIXED_CONTACT)) content += `\n☎️ Liên hệ: ${FIXED_CONTACT}`;
-
-      const sep = options.imageSep === 'newline' ? '\n' : options.imageSep === 'pipe' ? ' | ' : '; ';
-      const folder = String(options.folder || 'D:\\VDBSP').replace(/\\+$/, '');
-      const photos = Array.isArray(p.selectedListingPhotos) ? p.selectedListingPhotos : [];
-      const codeClean = (propertyCodeText(p.propertyCode) || p.id).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const photoPaths = photos.map((name, i) => {
-        const ext = (name.split('.').pop() || 'jpg').toLowerCase();
-        return `${folder}\\Anh\\${codeClean}_${String(i + 1).padStart(2, '0')}.${ext}`;
-      });
-      const photoCell = photoPaths.join(sep);
-
-      const wardClean = String(loc.ward || p.ward || '').replace(/^(?:Phường|Xã|P\.)\s*/i, '');
-      const streetVal = [p.street, p.neighborhood].filter(Boolean).join(' - ');
-      const floorsVal = fg === 'nha' ? (p.floors || p.structure || '') : (fg === 'can_ho' ? (p.publishTowerFloor || '') : '');
-
-      // STRICT: Chiều dài is ALWAYS empty ''
-      if (isVshorts) {
-        return {
-          property: p,
-          codeClean,
-          photos,
-          cells: ['TP.Biên Hòa', wardClean, streetVal, areaVal, floorsVal, priceExport, title, content, FIXED_PHONE, photoCell, '', widthVal],
-        };
-      }
-      return {
-        property: p,
-        codeClean,
-        photos,
-        cells: [entry.dateVN || '', entry.shiftLabel || '', 'TP.Biên Hòa', wardClean, streetVal, areaVal, floorsVal, priceExport, title, content, FIXED_PHONE, photoCell, '', widthVal],
-      };
+      const hasVid = Boolean(pack.video.cloudFile || pack.video.script);
+      if (hasVid) totalVideosReady++;
+      if (pack.approved) approvedSlots++;
+      return { meta, property: p, readyArticles: readyArt, readyPhotos: readyPh, hasVideo: hasVid, approved: Boolean(pack.approved) };
     });
 
-    return { headers, rows };
+    return { filledSlots, approvedSlots, totalArticlesReady, totalVideosReady, codeDup, contentDup, photoDup, slotSummaries };
   }
 
-  function buildStudioXlsx(headers, rowCellsList, target) {
-    const isVshorts = target === 'vshorts';
-    const sheetRows = isVshorts
-      ? [[`MẪU NHẬP TIN VSHORTS – BIÊN HÒA (${vnNowText()}) | Tiêu đề dòng 3, dữ liệu từ dòng 4`], [], headers, ...rowCellsList]
-      : [[`MẪU NHẬP TIN VDBSP – BIÊN HÒA (${vnNowText()}) | Dữ liệu từ dòng 3`], headers, ...rowCellsList];
-    const widths = isVshorts
-      ? [16, 18, 24, 14, 12, 16, 44, 70, 16, 48, 12, 14]
-      : [14, 14, 16, 18, 24, 14, 12, 16, 44, 70, 16, 48, 14, 14];
-    const phoneColIdx = isVshorts ? 8 : 10;
-    return buildXlsxWorkbook(sheetRows, {
-      sheetName: isVshorts ? 'Vshorts_Import' : 'VDBSP_Import',
-      columnCount: headers.length,
-      columns: widths.map((width, index) => ({ width, text: index === phoneColIdx })),
-      headingRows: isVshorts ? 3 : 2,
-    });
+  function renderWorkflowStepper(activeStep) {
+    const steps = [
+      { n: 1, tabName: 'Kế hoạch đăng tin tuần', label: '1. Kế hoạch tuần (12 bài)' },
+      { n: 2, tabName: 'Lựa chọn sản phẩm BĐS', label: '2. Chọn 12 SP từ kho' },
+      { n: 3, tabName: 'Tạo nội dung & Video', label: '3. Tạo 3 bài & Video' },
+      { n: 4, tabName: 'Tổng hợp & Xuất chờ đăng', label: '4. Tổng hợp & Xuất' },
+    ];
+    return `<div class="qldt-stepper">${steps.map(s => `
+      <button type="button" class="qldt-step ${activeStep === s.n ? 'active' : ''}" onclick="go('${s.tabName}')">${s.label}</button>
+    `).join('<span class="qldt-arrow">→</span>')}</div>`;
   }
 
-  function buildStudioCsv(headers, rowCellsList) {
-    const q = v => {
-      const s = v === null || v === undefined ? '' : String(v);
-      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const lines = [headers.map(q).join(','), ...rowCellsList.map(r => r.map(q).join(','))];
-    return ['\uFEFF' + lines.join('\r\n')];
-  }
-
-  function readComposeFormFromDom() {
-    const form = $('ps-compose-form');
-    if (!form) return psState.draftValues || blankDraftForm(psState.formGroup);
-    const fd = Object.fromEntries(new FormData(form));
-    const current = psState.draftValues || blankDraftForm(psState.formGroup);
-    return {
-      ...current,
-      propertyCode: String(fd.propertyCode ?? current.propertyCode ?? '').trim().toUpperCase(),
-      subType: String(fd.subType ?? current.subType ?? '').trim(),
-      ward: String(fd.ward ?? current.ward ?? '').trim(),
-      street: String(fd.street ?? current.street ?? '').trim(),
-      neighborhood: String(fd.neighborhood ?? current.neighborhood ?? '').trim(),
-      locationHighlight: String(fd.locationHighlight ?? current.locationHighlight ?? '').trim(),
-      landArea: String(fd.landArea ?? current.landArea ?? '').trim(),
-      width: String(fd.width ?? current.width ?? '').trim(),
-      floorArea: String(fd.floorArea ?? current.floorArea ?? '').trim(),
-      floors: String(fd.floors ?? current.floors ?? '').trim(),
-      structure: String(fd.structure ?? current.structure ?? '').trim(),
-      bedrooms: String(fd.bedrooms ?? current.bedrooms ?? '').trim(),
-      bathrooms: String(fd.bathrooms ?? current.bathrooms ?? '').trim(),
-      landUse: String(fd.landUse ?? current.landUse ?? '').trim(),
-      direction: String(fd.direction ?? current.direction ?? '').trim(),
-      legal: String(fd.legal ?? current.legal ?? '').trim(),
-      constructionCompletion: String(fd.constructionCompletion ?? current.constructionCompletion ?? '').trim(),
-      roadWidth: String(fd.roadWidth ?? current.roadWidth ?? '').trim(),
-      roadAccess: String(fd.roadAccess ?? current.roadAccess ?? '').trim(),
-      roadConnection: String(fd.roadConnection ?? current.roadConnection ?? '').trim(),
-      condition: String(fd.condition ?? current.condition ?? '').trim(),
-      furnishing: String(fd.furnishing ?? current.furnishing ?? '').trim(),
-      towerFloor: String(fd.towerFloor ?? current.towerFloor ?? '').trim(),
-      viewDirection: String(fd.viewDirection ?? current.viewDirection ?? '').trim(),
-      priceInput: String(fd.priceInput ?? current.priceInput ?? '').trim(),
-      priceUnit: String(fd.priceUnit ?? current.priceUnit ?? 'ty').trim(),
-      priceNote: String(fd.priceNote ?? current.priceNote ?? '').trim(),
-      highlights: String(fd.highlights ?? current.highlights ?? '').trim(),
-      amenities: String(fd.amenities ?? current.amenities ?? '').trim(),
-      connectivity: String(fd.connectivity ?? current.connectivity ?? '').trim(),
-      listingTitle: String(fd.listingTitle ?? current.listingTitle ?? '').trim(),
-      listingContent: String(fd.listingContent ?? current.listingContent ?? '').trim(),
-      zaloDraft: String(fd.zaloDraft ?? current.zaloDraft ?? '').trim(),
-    };
-  }
-
-  function renderPublishStudioView() {
-    if (!psState.draftValues) psState.draftValues = blankDraftForm(psState.formGroup);
-    const pendingCnt = db.properties.filter(p => (p.publishStatus || 'draft') === 'pending').length;
-    const approvedCnt = db.properties.filter(p => p.publishStatus === 'approved').length;
+  // =========================================================================
+  // STEP 1: KẾ HOẠCH ĐĂNG TIN HÀNG TUẦN (2 bài/ngày · 12 bài/tuần/tài khoản · T2→T7)
+  // =========================================================================
+  function renderStep1WeeklyPlanView() {
+    const weekStart = getCurrentWeekStart();
+    const weekEnd = addDaysYmd(weekStart, 5); // Thứ 7
+    const audit = auditWeeklyPack(weekStart);
 
     return `
       <section class="ps-shell">
+        ${renderWorkflowStepper(1)}
         <div class="ps-head">
           <div>
-            <h2>QUẢN LÝ ĐĂNG TIN · Nhập / Soạn bản nháp (Bài viết & Video)</h2>
-            <p class="muted">Chỉ hỏi diện tích đất & bề ngang (không hỏi chiều dài) · Không tự dùng dữ liệu cũ · Không bịa thông tin · Chỉ tạo bản nháp, không tự động đăng · Liên hệ cố định: <strong>${esc(FIXED_CONTACT)}</strong></p>
+            <h2>QUẢN LÝ ĐĂNG TIN · 1. Kế hoạch đăng tin hàng tuần</h2>
+            <p class="muted">Chuẩn quy trình: <strong>2 bài/ngày – 12 bài/tuần/tài khoản</strong> từ <strong>Thứ 2 đến Thứ 7</strong>. Toàn bộ thông tin, hình ảnh và video <strong>chỉ lấy từ Kho Hàng BĐS</strong>, không lấy bên ngoài, không tự động đăng.</p>
           </div>
           <div class="toolbar">
-            <button type="button" class="${psState.subtab === 'compose' ? 'active' : ''}" onclick="psSwitchSubtab('compose')">1. Bản nháp Bài viết (3 FORM)</button>
-            <button type="button" onclick="go('Tạo Video')">2. Bản nháp Video HD</button>
-            <button type="button" class="${psState.subtab === 'review' ? 'active' : ''}" onclick="psSwitchSubtab('review')">3. Duyệt mã (${pendingCnt} chờ · ${approvedCnt} đã duyệt)</button>
-            <button type="button" onclick="go('Lịch đăng hàng tuần')">Lịch đăng hàng tuần & Xuất →</button>
+            <button type="button" onclick="qldtShiftWeek(-7)">← Tuần trước</button>
+            <strong>Thứ 2 ${formatDDMMYYYY(weekStart)} – Thứ 7 ${formatDDMMYYYY(weekEnd)}</strong>
+            <button type="button" onclick="qldtShiftWeek(7)">Tuần sau →</button>
+            <button type="button" class="primary" onclick="go('Lựa chọn sản phẩm BĐS')">Bước 2: Lựa chọn sản phẩm BĐS →</button>
           </div>
         </div>
-        <div id="ps-body">${psState.subtab === 'compose' ? renderComposePanel() : renderReviewPanel()}</div>
+
+        <dl class="inventory-stats">
+          <div><dt>Sản phẩm BĐS đã chọn tuần</dt><dd>${audit.filledSlots}/12</dd></div>
+          <div><dt>Bài viết (3 TK × 12 mã)</dt><dd>${audit.totalArticlesReady}/36</dd></div>
+          <div><dt>Video (4 nền tảng × 12 mã)</dt><dd>${audit.totalVideosReady}/12</dd></div>
+          <div><dt>Mã đã phê duyệt chờ xuất</dt><dd>${audit.approvedSlots}/12</dd></div>
+        </dl>
+
+        <div class="ps-slots-2">
+          <div class="ps-day-card">
+            <h3>3 Tài khoản Bài viết (1 mã BĐS = 3 bài & 3–5 ảnh khác nhau)</h3>
+            <ul class="qldt-list">
+              ${ARTICLE_ACCOUNTS.map(a => `<li><strong>${esc(a.label)}</strong> · <code>${a.code}</code> — ${esc(a.accountName)} <em>(12 bài/tuần)</em></li>`).join('')}
+            </ul>
+            <p class="muted">Kèm xuất song song Website (VDBSP): 2 tin/ngày – 12 tin/tuần.</p>
+          </div>
+          <div class="ps-day-card">
+            <h3>4 Nền tảng Video (Dọc 9:16 không watermark)</h3>
+            <ul class="qldt-list">
+              ${VIDEO_PLATFORMS.map(v => `<li><strong>${esc(v.label)}</strong> · <code>${v.code}</code> — ${esc(v.accountName)} <em>(12 video/tuần)</em></li>`).join('')}
+            </ul>
+            <p class="muted">Liên hệ cố định trên mọi bài viết & cảnh kết video: <strong>${esc(FIXED_CONTACT)}</strong></p>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <strong>Đối soát chống trùng 3 tầng tuần này:</strong>
+          <span class="ps-badge ${audit.codeDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${audit.codeDup === 0 ? '✓ 0 trùng mã BĐS' : `✕ ${audit.codeDup} trùng mã`}</span>
+          <span class="ps-badge ${audit.contentDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${audit.contentDup === 0 ? '✓ 0 trùng nội dung' : `✕ ${audit.contentDup} trùng nội dung`}</span>
+          <span class="ps-badge ${audit.photoDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${audit.photoDup === 0 ? '✓ 0 trùng hình ảnh' : `✕ ${audit.photoDup} trùng ảnh`}</span>
+        </div>
+
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr><th>Ngày / Thứ</th><th>Ca đăng</th><th>Mã BĐS</th><th>Loại · Khu vực</th><th>Giá bán</th><th>Bài viết (3 TK)</th><th>Bộ ảnh (3–5/bài)</th><th>Video (4 kênh)</th><th>Thao tác</th></tr>
+            </thead>
+            <tbody>
+              ${audit.slotSummaries.map(s => {
+                const p = s.property;
+                if (!p) {
+                  return `<tr>
+                    <td><strong>${s.meta.weekday}</strong> · ${s.meta.dateVN}</td>
+                    <td>${s.meta.shiftLabel}</td>
+                    <td colspan="6" class="muted">Chưa chọn sản phẩm từ Kho Hàng BĐS</td>
+                    <td><button type="button" onclick="go('Lựa chọn sản phẩm BĐS')">Chọn SP</button></td>
+                  </tr>`;
+                }
+                const code = propertyCodeText(p.propertyCode) || p.name || p.id;
+                const ward = savedLocation(p).ward || p.ward || '—';
+                return `<tr>
+                  <td><strong>${s.meta.weekday}</strong> · ${s.meta.dateVN}</td>
+                  <td>${s.meta.shiftLabel}</td>
+                  <td><strong>${esc(code)}</strong></td>
+                  <td>${esc(propertyType(p.type) || p.type || '—')} · ${esc(ward)}</td>
+                  <td>${esc(formatPriceShortFromKho(p) || '—')}</td>
+                  <td><span class="ps-badge ${s.readyArticles === 3 ? 'ps-badge-approved' : 'ps-badge-pending'}">${s.readyArticles}/3 bài</span></td>
+                  <td><span class="ps-badge ${s.readyPhotos === 3 ? 'ps-badge-approved' : 'ps-badge-pending'}">${s.readyPhotos}/3 bộ</span></td>
+                  <td><span class="ps-badge ${s.hasVideo ? 'ps-badge-approved' : 'ps-badge-draft'}">${s.hasVideo ? 'Sẵn sàng' : 'Chưa tạo'}</span></td>
+                  <td><button type="button" onclick="qldtOpenSlotEditor(${s.meta.index})">Soạn & Video</button></td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
       </section>
     `;
   }
 
-  function renderComposePanel() {
-    const f = psState.draftValues || blankDraftForm(psState.formGroup);
-    const fg = f.formGroup || 'nha';
-    const selPhotos = Array.isArray(f.selectedListingPhotos) ? f.selectedListingPhotos : [];
-    const cachedPhotos = f.id ? (psState.photosCache.get(f.id) || []) : [];
+  // =========================================================================
+  // STEP 2: LỰA CHỌN SẢN PHẨM BĐS (Đề xuất 12 SP từ kho · Lọc Đầu nguồn / Loại SP / ĐVHC / Tất cả)
+  // =========================================================================
+  function getFilteredKhoProducts() {
+    const q = qldtState.filterSearch.trim().toLowerCase();
+    return db.properties.filter(p => {
+      if (qldtState.filterOwnerRole) {
+        const role = (typeof senderRoleChoice === 'function' ? senderRoleChoice(p.senderRole) : p.senderRole) || '';
+        if (role !== qldtState.filterOwnerRole) return false;
+      }
+      if (qldtState.filterOwnerName) {
+        if (String(p.owner || '').trim() !== qldtState.filterOwnerName) return false;
+      }
+      if (qldtState.filterType) {
+        const t = typeof propertyType === 'function' ? propertyType(p.type) : String(p.type || '');
+        if (t !== qldtState.filterType) return false;
+      }
+      if (qldtState.filterWard) {
+        const w = (typeof savedLocation === 'function' ? savedLocation(p).ward : p.ward) || '';
+        if (w !== qldtState.filterWard) return false;
+      }
+      if (q) {
+        const hay = [p.propertyCode, p.name, p.street, p.neighborhood, p.ward, p.owner].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
 
-    const groupButtons = ['nha', 'dat', 'can_ho'].map(key => {
-      const m = FORM_META[key];
-      return `<button type="button" class="ps-form-pill ${fg === key ? 'active' : ''}" onclick="psSelectFormGroup('${key}')">
-        <strong>${m.label}</strong><span>${m.subHint}</span>
-      </button>`;
-    }).join('');
+  function renderStep2SelectProductsView() {
+    const weekStart = getCurrentWeekStart();
+    const weekEnd = addDaysYmd(weekStart, 5);
+    const plan = ensureWeeklyPlan(weekStart);
+    const slotsMeta = build12SlotsMeta(weekStart);
+    const selectedSet = new Set(plan.slots.filter(Boolean));
+    const filtered = getFilteredKhoProducts();
 
-    const existingOptions = db.properties.map(p => {
-      const code = propertyCodeText(p.propertyCode) || p.name || p.id;
-      const st = PUBLISH_STATUS[p.publishStatus || 'draft']?.label || 'Nháp';
-      return `<option value="${esc(p.id)}" ${p.id === f.id ? 'selected' : ''}>${esc(code)} · ${esc(savedLocation(p).ward || p.ward || 'Chưa rõ phường')} [${st}]</option>`;
-    }).join('');
-
-    const photoSection = !f.id
-      ? `<p class="muted">Hãy nhập <strong>Mã sản phẩm</strong> và bấm <strong>Lưu nháp vào kho</strong> để tải lên hoặc chọn 3–5 ảnh thực tế riêng cho mã này.</p>`
-      : `<div class="toolbar">
-          <label class="ps-upload-btn">+ Tải ảnh thực tế lên kho<input type="file" accept="image/*" multiple hidden onchange="psUploadPhotos(this.files)"></label>
-          <button type="button" onclick="psReloadPhotos()">Tải lại danh sách ảnh</button>
-          <span class="ps-badge ${selPhotos.length >= MIN_PHOTOS && selPhotos.length <= MAX_PHOTOS ? 'ps-badge-approved' : 'ps-badge-revision'}">Đã chọn ${selPhotos.length}/${MAX_PHOTOS} ảnh (cần ${MIN_PHOTOS}–${MAX_PHOTOS})</span>
-        </div>
-        ${psState.photosLoading ? '<p class="muted">Đang tải ảnh thực tế từ kho…</p>' : cachedPhotos.length === 0
-          ? '<p class="muted">Mã này chưa có ảnh thực tế trong thư mục Ảnh/video. Bấm "Tải ảnh thực tế lên kho" để thêm 3–5 ảnh.</p>'
-          : `<div class="ps-photo-grid">${cachedPhotos.map(img => {
-              const idx = selPhotos.indexOf(img.name);
-              const checked = idx >= 0;
-              return `<div class="ps-photo-card ${checked ? 'selected' : ''}">
-                <img src="${esc(img.signedUrl)}" alt="${esc(img.name)}" loading="lazy">
-                <div class="ps-photo-bar">
-                  <button type="button" class="${checked ? 'primary' : ''}" onclick="psTogglePhoto('${esc(img.name)}')">${checked ? `Đã chọn #${idx + 1}` : 'Chọn ảnh'}</button>
-                  ${checked ? `<button type="button" onclick="psMovePhoto('${esc(img.name)}',-1)" ${idx === 0 ? 'disabled' : ''}>←</button><button type="button" onclick="psMovePhoto('${esc(img.name)}',1)" ${idx === selPhotos.length - 1 ? 'disabled' : ''}>→</button>` : ''}
-                </div>
-                <small class="muted" title="${esc(img.name)}">${esc(img.name)}</small>
-              </div>`;
-            }).join('')}</div>`}`;
-
-    const groupSpecificFields = fg === 'nha' ? `
-      <label>Diện tích sàn (m²)<input name="floorArea" type="number" step="any" min="0" value="${esc(f.floorArea)}" placeholder="Để trống nếu không có"></label>
-      <label>Kết cấu nhà<input name="structure" list="ps-structures" value="${esc(f.structure)}" placeholder="VD: 1 trệt 2 lầu"></label>
-      <datalist id="ps-structures">${(typeof propertyStructures !== 'undefined' ? propertyStructures : []).map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
-      <label>Số tầng (cho Excel)<input name="floors" type="number" min="0" step="1" value="${esc(f.floors)}" placeholder="VD: 3"></label>
-      <label>Phòng ngủ<input name="bedrooms" type="number" min="0" step="1" value="${esc(f.bedrooms)}"></label>
-      <label>Số WC<input name="bathrooms" type="number" min="0" step="1" value="${esc(f.bathrooms)}"></label>
-      <label>Hoàn công<select name="constructionCompletion">${opts(['', 'Có', 'Không'], f.constructionCompletion)}</select></label>
-      <label>Tình trạng nhà<select name="condition">${opts(['', 'Nhà mới', 'Đang hoàn thiện', 'Nhà đã qua sử dụng'], f.condition)}</select></label>
-      <label>Nội thất<select name="furnishing">${opts(['', 'Đầy đủ', 'Cơ bản', 'Không'], f.furnishing)}</select></label>
-    ` : fg === 'dat' ? `
-      <label>Mục đích sử dụng<select name="landUse">${opts(typeof propertyLandUses !== 'undefined' ? propertyLandUses : ['', 'Đất ở', 'Nông nghiệp', 'Đất ở + Nông nghiệp'], f.landUse)}</select></label>
-      <label>Hiện trạng đất<input name="condition" value="${esc(f.condition)}" placeholder="VD: Đất trống bằng phẳng, xây dựng tự do"></label>
-    ` : `
-      <label>Tòa / Tầng<input name="towerFloor" value="${esc(f.towerFloor)}" placeholder="VD: Tháp A - Tầng 12"></label>
-      <label>View / Ban công<input name="viewDirection" value="${esc(f.viewDirection)}" placeholder="VD: Công viên / Sông Đồng Nai"></label>
-      <label>Phòng ngủ<input name="bedrooms" type="number" min="0" step="1" value="${esc(f.bedrooms)}"></label>
-      <label>Số WC<input name="bathrooms" type="number" min="0" step="1" value="${esc(f.bathrooms)}"></label>
-      <label>Nội thất / Bàn giao<select name="furnishing">${opts(['', 'Đầy đủ', 'Cơ bản', 'Không'], f.furnishing)}</select></label>
-    `;
+    const ownerNames = [...new Set(db.properties.map(p => String(p.owner || '').trim()).filter(Boolean))].sort();
+    const wardsInKho = [...new Set(db.properties.map(p => (typeof savedLocation === 'function' ? savedLocation(p).ward : p.ward) || '').filter(Boolean))].sort();
 
     return `
-      <div class="ps-source-bar">
-        <button type="button" class="primary" onclick="psStartNewBlank()">+ Tạo sản phẩm mới (Form trống)</button>
-        <label class="ps-pick-existing">Hoặc chọn mã có sẵn trong Kho hàng:
-          <select onchange="psLoadExistingProperty(this.value)">
-            <option value="">-- Đang nhập sản phẩm mới (trống) --</option>
-            ${existingOptions}
-          </select>
-        </label>
-      </div>
-
-      <div class="ps-form-tabs">${groupButtons}</div>
-
-      <form id="ps-compose-form" onsubmit="event.preventDefault()">
-        <div class="ps-grid">
-          <div class="ps-left">
-            <fieldset>
-              <legend>1. Định danh & Vị trí (Tiêu đề theo vị trí)</legend>
-              <div class="property-fields">
-                <label>Mã sản phẩm *<input name="propertyCode" value="${esc(f.propertyCode)}" placeholder="VD: BH24715" autocomplete="off"></label>
-                <label>Loại hình cụ thể<input name="subType" value="${esc(f.subType)}" placeholder="${esc(FORM_META[fg].subHint)}"></label>
-                <label>Xã / Phường *<input name="ward" list="ps-dongnai-wards" value="${esc(f.ward)}" placeholder="Chọn phường/xã Đồng Nai" autocomplete="off"></label>
-                <datalist id="ps-dongnai-wards">${(typeof dongNaiUnits !== 'undefined' ? dongNaiUnits : []).map(u => `<option value="${esc(u)}"></option>`).join('')}</datalist>
-                <label>KDC / Dự án<input name="neighborhood" value="${esc(f.neighborhood)}" placeholder="VD: KDC Hoàng Minh Chánh, Bcons..."></label>
-                <label>Tên đường<input name="street" value="${esc(f.street)}" placeholder="VD: Đường Đồng Khởi, Phạm Văn Thuận..."></label>
-                <label>Cụm vị trí nhấn mạnh trên tiêu đề<input name="locationHighlight" value="${esc(f.locationHighlight)}" placeholder="VD: Gần Vincom Biên Hòa / Đối diện trường"></label>
-              </div>
-            </fieldset>
-
-            <fieldset>
-              <legend>2. Thông số ${FORM_META[fg].label} (Chỉ diện tích & bề ngang — KHÔNG hỏi chiều dài)</legend>
-              <div class="property-fields">
-                <label>${fg === 'can_ho' ? 'Diện tích căn hộ (m²) *' : 'Diện tích đất (m²) *'}<input name="landArea" type="number" step="any" min="0" value="${esc(f.landArea)}" placeholder="VD: 80.5"></label>
-                <label>Bề ngang / mặt tiền (m) ${fg !== 'can_ho' ? '*' : ''}<input name="width" type="number" step="any" min="0" value="${esc(f.width)}" placeholder="VD: 5"></label>
-                ${groupSpecificFields}
-                <label>Đường đi được<select name="roadAccess">${opts(typeof propertyRoadAccess !== 'undefined' ? propertyRoadAccess : ['', 'Xe hơi né nhau', 'Xe hơi né xe máy', 'Ba gác', 'Xe máy'], f.roadAccess)}</select></label>
-                <label>Đường rộng (m)<input name="roadWidth" type="number" step="any" min="0" value="${esc(f.roadWidth)}" placeholder="VD: 6"></label>
-                <label>Loại đường<select name="roadConnection">${opts(['', 'Thông', 'Cụt'], f.roadConnection)}</select></label>
-                <label>Hướng<select name="direction">${opts(['', 'Đông', 'Tây', 'Nam', 'Bắc', 'Đông Bắc', 'Đông Nam', 'Tây Bắc', 'Tây Nam'], f.direction)}</select></label>
-                <label>Pháp lý<select name="legal">${opts(typeof legalTypes !== 'undefined' ? legalTypes : ['', 'Sổ riêng', 'Sổ chung', 'Hợp đồng mua bán (HĐMB)'], f.legal)}</select></label>
-                <label>Giá bán *<input name="priceInput" type="number" step="any" min="0" value="${esc(f.priceInput)}" placeholder="VD: 4.95"></label>
-                <label>Đơn vị giá<select name="priceUnit"><option value="ty" ${f.priceUnit !== 'trieu' ? 'selected' : ''}>Tỷ đồng</option><option value="trieu" ${f.priceUnit === 'trieu' ? 'selected' : ''}>Triệu đồng</option></select></label>
-                <label>Ghi chú giá<input name="priceNote" value="${esc(f.priceNote)}" placeholder="VD: Thương lượng chính chủ, hỗ trợ vay"></label>
-              </div>
-            </fieldset>
-
-            <fieldset>
-              <legend>3. Điểm mạnh, Tiện ích & Kết nối (Mỗi ý 1 dòng — Không nhập sẽ bỏ qua)</legend>
-              <label>Điểm mạnh nổi bật<textarea name="highlights" rows="3" placeholder="VD: Đường nhựa thông 6m, 2 ô tô tránh&#10;Khu dân cư đồng bộ, an ninh">${esc(f.highlights)}</textarea></label>
-              <label>Tiện ích xung quanh<textarea name="amenities" rows="3" placeholder="VD: Gần chợ Hóa An, UBND phường 500m&#10;Đối diện trường TH&THCS">${esc(f.amenities)}</textarea></label>
-              <label>Kết nối giao thông<textarea name="connectivity" rows="2" placeholder="VD: 5 phút qua cầu Hóa An, kết nối Bình Dương / TP.HCM">${esc(f.connectivity)}</textarea></label>
-            </fieldset>
-
-            <fieldset>
-              <legend>4. Chọn 3–5 ảnh thực tế cho tin đăng này</legend>
-              ${photoSection}
-            </fieldset>
+      <section class="ps-shell">
+        ${renderWorkflowStepper(2)}
+        <div class="ps-head">
+          <div>
+            <h2>QUẢN LÝ ĐĂNG TIN · 2. Lựa chọn sản phẩm BĐS (12 SP/tuần từ Kho Hàng)</h2>
+            <p class="muted">Tuần <strong>${formatDDMMYYYY(weekStart)} – ${formatDDMMYYYY(weekEnd)}</strong> · Chỉ chọn sản phẩm đang có trong <strong>Kho Hàng BĐS</strong>. Đã chọn: <strong>${selectedSet.size}/12 mã</strong>.</p>
           </div>
-
-          <div class="ps-right">
-            <div class="ps-draft-card">
-              <div class="ps-draft-head">
-                <div>
-                  <h3>Bản nháp Facebook / Zalo</h3>
-                  <small class="orange">Chỉ tạo bản nháp · Không tự động đăng</small>
-                </div>
-                <button type="button" class="primary" onclick="psGenerateDraft()">Tạo bản nháp</button>
-              </div>
-
-              <label>Tiêu đề theo vị trí
-                <input name="listingTitle" value="${esc(f.listingTitle)}" placeholder="Bấm 'Tạo bản nháp' để tự ghép theo vị trí">
-              </label>
-
-              <div class="toolbar">
-                <button type="button" class="${psState.draftChannel === 'facebook' ? 'active' : ''}" onclick="psSwitchDraftChannel('facebook')">Facebook</button>
-                <button type="button" class="${psState.draftChannel === 'zalo' ? 'active' : ''}" onclick="psSwitchDraftChannel('zalo')">Zalo</button>
-                <button type="button" onclick="psCopyCurrentDraft()">Sao chép</button>
-                <button type="button" onclick="psEnsureFixedContact()">Gắn SĐT cố định</button>
-              </div>
-
-              <label ${psState.draftChannel !== 'facebook' ? 'hidden' : ''}>Nội dung bản nháp Facebook
-                <textarea name="listingContent" rows="13" placeholder="Bấm 'Tạo bản nháp' sau khi nhập thông tin. Hệ thống chỉ dùng đúng dữ kiện bạn nhập.">${esc(f.listingContent)}</textarea>
-              </label>
-              <label ${psState.draftChannel !== 'zalo' ? 'hidden' : ''}>Nội dung bản nháp Zalo
-                <textarea name="zaloDraft" rows="13" placeholder="Bản nháp gọn gàng cho Zalo...">${esc(f.zaloDraft)}</textarea>
-              </label>
-
-              <p class="muted">Liên hệ cố định: <strong>${esc(FIXED_CONTACT)}</strong></p>
-
-              <div class="toolbar">
-                <button type="button" onclick="psSaveCompose('draft')">Lưu nháp vào kho</button>
-                <button type="button" class="primary" onclick="psSaveCompose('pending')">Lưu & Chuyển chờ duyệt</button>
-              </div>
-              <p id="ps-save-msg" class="muted" role="status"></p>
-            </div>
+          <div class="toolbar">
+            <button type="button" class="primary" onclick="qldtAutoSuggest12()">Đề xuất tự động 12 SP từ kho</button>
+            <button type="button" onclick="qldtClearWeekSlots()" ${selectedSet.size ? '' : 'disabled'}>Xóa chọn tuần này</button>
+            <button type="button" class="primary" onclick="go('Tạo nội dung & Video')" ${selectedSet.size ? '' : 'disabled'}>Bước 3: Tạo nội dung & Video →</button>
           </div>
         </div>
-      </form>
+
+        <fieldset>
+          <legend>Bộ lọc sản phẩm trong Kho Hàng BĐS (Đầu nguồn · Loại SP · Đơn vị hành chính · Tất cả)</legend>
+          <div class="ps-export-config">
+            <label>Đầu nguồn (Vai trò)
+              <select onchange="qldtSetFilter('filterOwnerRole',this.value)">
+                <option value="">Tất cả đầu nguồn</option>
+                <option value="Chủ" ${qldtState.filterOwnerRole === 'Chủ' ? 'selected' : ''}>Chủ gửi trực tiếp</option>
+                <option value="Môi giới" ${qldtState.filterOwnerRole === 'Môi giới' ? 'selected' : ''}>Môi giới</option>
+              </select>
+            </label>
+            <label>Đầu nguồn (Họ tên)
+              <select onchange="qldtSetFilter('filterOwnerName',this.value)">
+                <option value="">Tất cả tên đầu nguồn (${ownerNames.length})</option>
+                ${ownerNames.map(n => `<option value="${esc(n)}" ${qldtState.filterOwnerName === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+              </select>
+            </label>
+            <label>Loại sản phẩm
+              <select onchange="qldtSetFilter('filterType',this.value)">
+                <option value="">Tất cả loại SP</option>
+                ${['Nhà', 'Đất', 'Chung cư', 'Kho xưởng'].map(t => `<option value="${t}" ${qldtState.filterType === t ? 'selected' : ''}>${t}</option>`).join('')}
+              </select>
+            </label>
+            <label>Đơn vị hành chính (Phường/Xã)
+              <select onchange="qldtSetFilter('filterWard',this.value)">
+                <option value="">Tất cả ĐVHC (${wardsInKho.length})</option>
+                ${wardsInKho.map(w => `<option value="${esc(w)}" ${qldtState.filterWard === w ? 'selected' : ''}>${esc(w)}</option>`).join('')}
+              </select>
+            </label>
+            <label>Tìm mã / đường / KDC
+              <input type="search" value="${esc(qldtState.filterSearch)}" placeholder="Nhập mã BĐS, đường, KDC..." oninput="qldtSetFilter('filterSearch',this.value)">
+            </label>
+          </div>
+          <div class="toolbar">
+            <button type="button" onclick="qldtResetFilters()">Tất cả sản phẩm (${db.properties.length})</button>
+            <span class="muted">Đang hiển thị <strong>${filtered.length}</strong> sản phẩm khớp bộ lọc.</span>
+          </div>
+        </fieldset>
+
+        <!-- 12 Weekly Slots Assignment Summary -->
+        <details open class="qldt-slots-box">
+          <summary><strong>Lịch 12 vị trí tuần (Thứ 2 → Thứ 7 · ${selectedSet.size}/12 SP đã gán)</strong></summary>
+          <div class="qldt-12-grid">
+            ${slotsMeta.map(m => {
+              const pid = plan.slots[m.index] || '';
+              const p = pid ? db.properties.find(x => x.id === pid) : null;
+              return `<div class="qldt-slot-chip ${p ? 'filled' : ''}">
+                <div class="ps-day-head"><strong>${m.weekday} · ${m.shift === 'morning' ? 'Sáng' : 'Chiều'}</strong><small>${m.dateVN}</small></div>
+                <select onchange="qldtAssignWeekSlot(${m.index},this.value)">
+                  <option value="">-- Trống --</option>
+                  ${db.properties.map(item => {
+                    const c = propertyCodeText(item.propertyCode) || item.name || item.id;
+                    const usedOther = selectedSet.has(item.id) && item.id !== pid;
+                    return `<option value="${esc(item.id)}" ${item.id === pid ? 'selected' : ''} ${usedOther ? 'disabled' : ''}>${esc(c)} · ${esc(savedLocation(item).ward || '')}${usedOther ? ' (đã chọn)' : ''}</option>`;
+                  }).join('')}
+                </select>
+              </div>`;
+            }).join('')}
+          </div>
+        </details>
+
+        <!-- Kho Hàng Selection Table -->
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr><th>Chọn</th><th>Mã BĐS</th><th>Loại SP</th><th>Đơn vị hành chính & Vị trí</th><th>DT đất / Ngang</th><th>Giá bán</th><th>Đầu nguồn</th><th>Giao dịch</th></tr>
+            </thead>
+            <tbody>
+              ${filtered.length === 0 ? '<tr><td colspan="8" class="muted">Không có sản phẩm nào trong kho khớp bộ lọc.</td></tr>' : filtered.map(p => {
+                const slotIdx = plan.slots.indexOf(p.id);
+                const checked = slotIdx >= 0;
+                const code = propertyCodeText(p.propertyCode) || p.name || 'Chưa đặt mã';
+                const ward = savedLocation(p).ward || p.ward || '—';
+                const role = (typeof senderRoleChoice === 'function' ? senderRoleChoice(p.senderRole) : p.senderRole) || '';
+                const area = propertyType(p.type) === 'Chung cư' ? (p.floorArea || p.landArea) : p.landArea;
+                return `<tr class="${checked ? 'qldt-row-selected' : ''}">
+                  <td><input type="checkbox" ${checked ? 'checked' : ''} onchange="qldtToggleProductInWeek('${esc(p.id)}',this.checked)"></td>
+                  <td><strong>${esc(code)}</strong>${checked ? `<br><small class="green">${slotsMeta[slotIdx].weekday} ${slotsMeta[slotIdx].shift === 'morning' ? 'Sáng' : 'Chiều'}</small>` : ''}</td>
+                  <td>${esc(propertyType(p.type) || p.type || '—')}</td>
+                  <td>${esc([p.neighborhood, p.street, ward].filter(Boolean).join(', ') || '—')}</td>
+                  <td>${area ? esc(area) + ' m²' : '—'}${p.width ? ' · Ngang ' + esc(p.width) + 'm' : ''}</td>
+                  <td><strong>${esc(formatPriceShortFromKho(p) || '—')}</strong></td>
+                  <td>${esc([role, p.owner].filter(Boolean).join(' · ') || '—')}</td>
+                  <td>${esc(p.status || '—')}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
     `;
   }
 
-  function renderReviewPanel() {
-    const list = db.properties.filter(p => {
-      const st = p.publishStatus || 'draft';
-      if (psState.reviewFilter === 'pending_all') return st !== 'approved';
-      if (psState.reviewFilter === 'all') return true;
-      return st === psState.reviewFilter;
-    });
+  // =========================================================================
+  // STEP 3: TẠO NỘI DUNG BÀI VIẾT (3 bản + 3 bộ ảnh không trùng từ kho) & TẠO VIDEO (từ kho)
+  // =========================================================================
+  function renderStep3CreateContentView() {
+    const weekStart = getCurrentWeekStart();
+    const plan = ensureWeeklyPlan(weekStart);
+    const slotsMeta = build12SlotsMeta(weekStart);
+    const populatedIndices = slotsMeta.filter(m => Boolean(plan.slots[m.index]));
 
-    if (!psState.reviewActiveId || !list.some(p => p.id === psState.reviewActiveId)) {
-      psState.reviewActiveId = list[0]?.id || '';
+    if (!populatedIndices.length) {
+      return `<section class="ps-shell">
+        ${renderWorkflowStepper(3)}
+        <h2>QUẢN LÝ ĐĂNG TIN · 3. Tạo nội dung bài viết & Tạo Video</h2>
+        <p class="orange">Tuần này chưa chọn sản phẩm BĐS nào từ Kho Hàng. Hãy quay lại Bước 2 để chọn tối đa 12 sản phẩm.</p>
+        <div class="toolbar"><button type="button" class="primary" onclick="go('Lựa chọn sản phẩm BĐS')">← Về Bước 2: Lựa chọn sản phẩm BĐS</button></div>
+      </section>`;
     }
-    const active = list.find(p => p.id === psState.reviewActiveId) || null;
-    const activeCheck = active ? evaluatePropertyReadiness(active) : null;
-    const activePhotos = active ? (psState.photosCache.get(active.id) || []) : [];
-    const activeSelected = activeCheck?.selectedPhotos || [];
+
+    if (!plan.slots[qldtState.activeSlotIndex]) {
+      qldtState.activeSlotIndex = populatedIndices[0].index;
+    }
+
+    const activeMeta = slotsMeta[qldtState.activeSlotIndex];
+    const activeProp = db.properties.find(x => x.id === plan.slots[activeMeta.index]);
+    const pack = activeProp ? getPropertyPack(activeProp) : null;
+    const media = activeProp ? (qldtState.mediaCache.get(activeProp.id) || { images: [], videos: [] }) : { images: [], videos: [] };
+    const activeAccKey = qldtState.activeArticleAccount || 'profile';
+    const activeArt = pack ? pack.articles[activeAccKey] : { title: '', body: '', photos: [] };
+    const otherUsedPhotos = new Set();
+    if (pack) {
+      for (const acc of ARTICLE_ACCOUNTS) {
+        if (acc.key !== activeAccKey) (pack.articles[acc.key].photos || []).forEach(n => otherUsedPhotos.add(n));
+      }
+    }
 
     return `
-      <div class="toolbar">
-        <label>Lọc trạng thái duyệt
-          <select onchange="psSetReviewFilter(this.value)">
-            <option value="pending_all" ${psState.reviewFilter === 'pending_all' ? 'selected' : ''}>Chưa duyệt (Nháp / Chờ duyệt / Cần sửa)</option>
-            <option value="pending" ${psState.reviewFilter === 'pending' ? 'selected' : ''}>Chỉ Chờ duyệt</option>
-            <option value="approved" ${psState.reviewFilter === 'approved' ? 'selected' : ''}>Đã duyệt</option>
-            <option value="all" ${psState.reviewFilter === 'all' ? 'selected' : ''}>Tất cả kho (${db.properties.length})</option>
-          </select>
-        </label>
-        <button type="button" class="primary" onclick="psBatchApprove()" ${psState.reviewChecked.size ? '' : 'disabled'}>Duyệt hàng loạt (${psState.reviewChecked.size})</button>
-      </div>
+      <section class="ps-shell">
+        ${renderWorkflowStepper(3)}
+        <div class="ps-head">
+          <div>
+            <h2>QUẢN LÝ ĐĂNG TIN · 3. Tạo nội dung bài viết & Tạo Video</h2>
+            <p class="muted">100% thông tin, hình ảnh và video lấy trực tiếp từ <strong>Kho Hàng BĐS</strong> (chỉ diện tích & bề ngang, không chiều dài, không bịa). 1 mã = <strong>3 bài viết + 3 bộ 3–5 ảnh khác nhau</strong> (Profile / Page / YouTube) + <strong>1 Video</strong> (Reel / Thước Phim / Short / TikTok).</p>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="primary" onclick="qldtAutoGenerateAll12()">Tạo nhanh 3 bài & kịch bản cho cả ${populatedIndices.length} mã tuần</button>
+            <button type="button" onclick="go('Tổng hợp & Xuất chờ đăng')">Bước 4: Tổng hợp & Xuất →</button>
+          </div>
+        </div>
 
-      ${list.length === 0 ? '<p class="muted">Không có sản phẩm nào trong danh sách lọc này.</p>' : `
         <div class="ps-review-grid">
+          <!-- Left: 12 Weekly Slots List -->
           <div class="ps-review-list">
-            ${list.map(p => {
-              const st = PUBLISH_STATUS[p.publishStatus || 'draft'] || PUBLISH_STATUS.draft;
-              const chk = evaluatePropertyReadiness(p);
-              const fg = FORM_META[inferFormGroup(p)].label;
-              const code = propertyCodeText(p.propertyCode) || p.name || 'Chưa đặt mã';
-              return `<div class="ps-review-item ${p.id === active?.id ? 'active' : ''}" onclick="psSelectReviewItem('${esc(p.id)}')">
-                <input type="checkbox" ${psState.reviewChecked.has(p.id) ? 'checked' : ''} onclick="event.stopPropagation();psToggleReviewCheck('${esc(p.id)}',this.checked)">
+            ${populatedIndices.map(m => {
+              const p = db.properties.find(x => x.id === plan.slots[m.index]);
+              if (!p) return '';
+              const pk = getPropertyPack(p);
+              const artDone = ARTICLE_ACCOUNTS.filter(a => pk.articles[a.key].body).length;
+              const phDone = ARTICLE_ACCOUNTS.filter(a => (pk.articles[a.key].photos || []).length >= MIN_PHOTOS).length;
+              const code = propertyCodeText(p.propertyCode) || p.name || p.id;
+              return `<div class="ps-review-item ${m.index === activeMeta.index ? 'active' : ''}" onclick="qldtSelectActiveSlot(${m.index})">
                 <div class="ps-review-meta">
-                  <div><strong>${esc(code)}</strong> <span class="ps-tag">${fg}</span> <span class="ps-badge ${st.cls}">${st.label}</span></div>
-                  <div class="muted">${esc(savedLocation(p).ward || p.ward || 'Chưa rõ phường')} · ${esc(formatVnd(propertyPriceVnd(p)) || 'Chưa có giá')}</div>
-                  <small class="${chk.ready ? 'green' : 'orange'}">${chk.ready ? 'Đủ chuẩn duyệt (' + chk.selectedPhotoCount + ' ảnh)' : 'Thiếu ' + chk.missing.length + ' mục'}</small>
+                  <div><strong>${m.weekday} ${m.shift === 'morning' ? 'Sáng' : 'Chiều'}</strong> · <span class="ps-tag">${esc(code)}</span> ${pk.approved ? '<span class="ps-badge ps-badge-approved">Đã duyệt</span>' : '<span class="ps-badge ps-badge-pending">Chờ duyệt</span>'}</div>
+                  <div class="muted">${esc(savedLocation(p).ward || '')} · ${esc(formatPriceShortFromKho(p) || 'Chưa có giá')}</div>
+                  <small class="${artDone === 3 && phDone === 3 ? 'green' : 'orange'}">${artDone}/3 bài · ${phDone}/3 bộ ảnh · ${pk.video.cloudFile || pk.video.script ? 'Có Video/KB' : 'Chưa Video'}</small>
                 </div>
               </div>`;
             }).join('')}
           </div>
 
-          ${active ? `
+          <!-- Right: Active Property Workspace (Articles vs Video) -->
+          ${activeProp ? `
             <div class="ps-review-detail">
               <div class="ps-draft-head">
                 <div>
-                  <h3>${esc(propertyCodeText(active.propertyCode) || active.name || active.id)}</h3>
-                  <p class="muted">${esc(active.listingTitle || '(Chưa có tiêu đề theo vị trí)')}</p>
+                  <h3>${activeMeta.weekday} (${activeMeta.dateVN}) · ${activeMeta.shiftLabel} — Mã ${esc(propertyCodeText(activeProp.propertyCode) || activeProp.name)}</h3>
+                  <p class="muted">${esc([activeProp.neighborhood, activeProp.street, savedLocation(activeProp).ward].filter(Boolean).join(', '))} · DT ${esc((propertyType(activeProp.type) === 'Chung cư' ? activeProp.floorArea : activeProp.landArea) || '—')}m²${activeProp.width ? ` · Ngang ${esc(activeProp.width)}m` : ''} · Giá ${esc(formatPriceShortFromKho(activeProp) || '—')}</p>
                 </div>
-                <button type="button" onclick="psOpenInComposer('${esc(active.id)}')">Mở soạn / chọn ảnh</button>
+                <div class="toolbar">
+                  <button type="button" class="${qldtState.contentSubMode === 'articles' ? 'active' : ''}" onclick="qldtSetContentSubMode('articles')">Bài viết (3 tài khoản)</button>
+                  <button type="button" class="${qldtState.contentSubMode === 'video' ? 'active' : ''}" onclick="qldtSetContentSubMode('video')">Tạo Video (4 nền tảng)</button>
+                </div>
               </div>
 
-              <div class="ps-checklist">
-                <strong>Kiểm tra tự động trước khi duyệt:</strong>
-                <ul>
-                  ${activeCheck.checks.map(c => `<li class="${c.ok ? 'green' : 'red'}">${c.ok ? '✓' : '✕'} ${esc(c.label)}</li>`).join('')}
-                </ul>
-              </div>
-
-              <div>
-                <strong>Ảnh thực tế đã chọn (${activeSelected.length}/${MAX_PHOTOS}):</strong>
-                <div class="ps-mini-photos">
-                  ${activeSelected.length === 0 ? '<span class="muted">Chưa chọn ảnh thực tế nào.</span>' : activeSelected.map(name => {
-                    const hit = activePhotos.find(x => x.name === name);
-                    return hit ? `<img src="${esc(hit.signedUrl)}" alt="${esc(name)}">` : `<span class="ps-tag">${esc(name)}</span>`;
+              ${qldtState.contentSubMode === 'articles' ? `
+                <div class="toolbar">
+                  ${ARTICLE_ACCOUNTS.map(acc => {
+                    const cnt = (pack.articles[acc.key].photos || []).length;
+                    return `<button type="button" class="${activeAccKey === acc.key ? 'active' : ''}" onclick="qldtSelectArticleAccount('${acc.key}')">${esc(acc.label)} (${cnt} ảnh)</button>`;
                   }).join('')}
+                  <button type="button" onclick="qldtRegenerateCurrentProp()">Tạo lại 3 bài từ dữ liệu kho</button>
+                  <button type="button" onclick="qldtAutoSplitKhoPhotos()">Tự chia 3 bộ ảnh không trùng từ kho</button>
                 </div>
-              </div>
 
-              <div>
-                <strong>Bản nháp Facebook:</strong>
-                <pre class="ps-preview-pre">${esc(active.listingContent || '(Chưa có bản nháp)')}</pre>
-              </div>
+                <label>Tiêu đề bài viết (${esc(ARTICLE_ACCOUNTS.find(x => x.key === activeAccKey)?.label)})
+                  <input id="qldt-art-title" value="${esc(activeArt.title)}" placeholder="Bấm 'Tạo lại 3 bài từ dữ liệu kho' để tạo tự động...">
+                </label>
+                <label>Nội dung bài viết (Chỉ tạo bản nháp · Liên hệ cố định: ${esc(FIXED_CONTACT)})
+                  <textarea id="qldt-art-body" rows="10">${esc(activeArt.body)}</textarea>
+                </label>
 
-              <label>Ghi chú kiểm duyệt
-                <input id="ps-review-note" value="${esc(active.publishReviewNote || '')}" placeholder="Nhập ghi chú nếu cần chỉnh sửa...">
-              </label>
+                <fieldset>
+                  <legend>Chọn 3–5 ảnh thực tế trong Kho Hàng cho ${esc(ARTICLE_ACCOUNTS.find(x => x.key === activeAccKey)?.label)} (Không trùng 2 tài khoản còn lại)</legend>
+                  <div class="toolbar">
+                    <span class="ps-badge ${(activeArt.photos || []).length >= MIN_PHOTOS && (activeArt.photos || []).length <= MAX_PHOTOS ? 'ps-badge-approved' : 'ps-badge-revision'}">Đã chọn ${(activeArt.photos || []).length}/5 ảnh (Kho mã này có ${media.images.length} ảnh)</span>
+                    <button type="button" onclick="qldtReloadActiveMedia()">Tải lại ảnh từ kho</button>
+                  </div>
+                  ${qldtState.mediaLoadingId === activeProp.id ? '<p class="muted">Đang nạp ảnh thực tế từ Kho Hàng BĐS…</p>' :
+                    media.images.length === 0 ? '<p class="orange">Mã BĐS này chưa có ảnh trong Kho Hàng. Vào <strong>Rổ hàng chung → Ảnh/video</strong> của mã này để bổ sung ảnh thực tế.</p>' :
+                    `<div class="ps-photo-grid">${media.images.map(img => {
+                      const pickedHere = (activeArt.photos || []).includes(img.name);
+                      const pickedElsewhere = otherUsedPhotos.has(img.name);
+                      return `<div class="ps-photo-card ${pickedHere ? 'selected' : ''}" style="${pickedElsewhere ? 'opacity:.45' : ''}">
+                        <img src="${esc(img.signedUrl)}" alt="${esc(img.name)}" loading="lazy">
+                        <div class="ps-photo-bar">
+                          <button type="button" class="${pickedHere ? 'primary' : ''}" ${pickedElsewhere ? 'disabled' : ''} onclick="qldtToggleArticlePhoto('${esc(img.name)}')">${pickedHere ? '✓ Đã chọn' : pickedElsewhere ? 'Đã dùng TK khác' : 'Chọn ảnh'}</button>
+                        </div>
+                        <small class="muted">${esc(img.name)}</small>
+                      </div>`;
+                    }).join('')}</div>`}
+                </fieldset>
 
-              <div class="toolbar">
-                <button type="button" class="primary" onclick="psApplyReview('${esc(active.id)}','approved')" ${activeCheck.ready ? '' : 'disabled'}>✓ Duyệt mã này</button>
-                <button type="button" onclick="psApplyReview('${esc(active.id)}','revision')">Yêu cầu chỉnh sửa</button>
-                <button type="button" onclick="psApplyReview('${esc(active.id)}','draft')">Đưa về Nháp</button>
-              </div>
+                <div class="toolbar">
+                  <button type="button" onclick="qldtSaveCurrentArticle(false)">Lưu bài viết này</button>
+                  <button type="button" onclick="qldtCopyActiveArticle()">Sao chép bài</button>
+                  <button type="button" class="primary" onclick="qldtSaveCurrentArticle(true)">✓ Lưu & Duyệt mã này</button>
+                </div>
+              ` : `
+                <!-- Embedded Video Studio strictly sourced from this property's Kho media -->
+                ${typeof window.videoStudioEmbeddedView === 'function' ? window.videoStudioEmbeddedView(activeProp, media, pack) : '<p class="muted">Đang tải phòng dựng Video…</p>'}
+              `}
+              <p id="qldt-step3-msg" class="muted" role="status">${esc(qldtState.statusMsg || '')}</p>
             </div>
           ` : ''}
         </div>
-      `}
+      </section>
     `;
   }
 
-  function renderScheduleExportView() {
-    if (!psState.scheduleStart) psState.scheduleStart = getMondayYmd();
-    const weekStart = getMondayYmd(psState.scheduleStart);
-    const dates = Array.from({ length: 7 }, (_, i) => addDaysYmd(weekStart, i));
-    const weekEnd = dates[6];
-    if (!psState.exportStart) psState.exportStart = weekStart;
-    if (!psState.exportEnd) psState.exportEnd = weekEnd;
-
-    const approvedList = db.properties.filter(p => p.publishStatus === 'approved' && evaluatePropertyReadiness(p).ready);
-    const ws = ensureWeeklySchedule();
-    const ch = psState.scheduleChannel || 'vshorts';
-    const chanDays = ws[ch] || {};
-    const auditVshorts = auditWeeklyChannel('vshorts', dates);
-    const auditVdbsp = auditWeeklyChannel('vdbsp', dates);
-    const curAudit = ch === 'vshorts' ? auditVshorts : auditVdbsp;
-
-    if (psState.exportSelectedIds.size === 0 && approvedList.length) {
-      approvedList.forEach(p => psState.exportSelectedIds.add(p.id));
-    }
-
-    const entries = gatherExportEntriesForStudio(approvedList);
-    const preview = buildStudioExportRows(entries, psState.exportTarget, {
-      priceMode: psState.exportPriceMode,
-      contentSource: psState.exportContentSource,
-      imageSep: psState.exportImageSep,
-      folder: psState.exportFolder,
-    });
-
-    const usedInWeek = new Map();
-    dates.forEach(d => ['morning', 'afternoon'].forEach(sh => {
-      const slot = chanDays[d]?.[sh];
-      const pid = typeof slot === 'string' ? slot : slot?.id;
-      if (pid) usedInWeek.set(pid, `${vnDateLabel(d).wd} (${sh === 'morning' ? 'Sáng' : 'Chiều'})`);
-    }));
+  // =========================================================================
+  // STEP 4: TỔNG HỢP & XUẤT BẢN CHỜ ĐĂNG TIN (Vshorts 36 bài · Vshorts 12 Video · VDBSP 12 tin)
+  // =========================================================================
+  function renderStep4SummaryExportView() {
+    const weekStart = getCurrentWeekStart();
+    const weekEnd = addDaysYmd(weekStart, 5);
+    const audit = auditWeeklyPack(weekStart);
+    const validRows = audit.slotSummaries.filter(s => s.property && s.approved);
 
     return `
       <section class="ps-shell">
+        ${renderWorkflowStepper(4)}
         <div class="ps-head">
           <div>
-            <h2>QUẢN LÝ ĐĂNG TIN · LỊCH ĐĂNG HÀNG TUẦN</h2>
-            <p class="muted">2 kênh độc lập: <strong>Nhóm kênh Nhà ở Biên Hòa (Vshorts)</strong> & <strong>Website (VDBSP)</strong>. Mỗi ngày 1 kênh 2 bài/video sản phẩm BĐS khác nhau — khóa chống trùng <strong>Mã BĐS</strong>, <strong>Nội dung</strong> và <strong>Hình ảnh</strong>.</p>
+            <h2>QUẢN LÝ ĐĂNG TIN · 4. Tổng hợp & Xuất bản chờ đăng tin</h2>
+            <p class="muted">Tuần <strong>Thứ 2 ${formatDDMMYYYY(weekStart)} – Thứ 7 ${formatDDMMYYYY(weekEnd)}</strong> · Chỉ xuất file chờ nạp vào <strong>Vshorts</strong> và <strong>VDBSP</strong> — <strong>không tự động đăng</strong>.</p>
           </div>
           <div class="toolbar">
-            <button type="button" onclick="psShiftWeek(-7)">← Tuần trước</button>
-            <strong>${vnDateLabel(weekStart).ddmm} – ${vnDateLabel(weekEnd).ddmm}</strong>
-            <button type="button" onclick="psShiftWeek(7)">Tuần sau →</button>
-            <button type="button" class="primary" onclick="psAutoFillSchedule()" ${approvedList.length ? '' : 'disabled'}>Tự xếp lịch tuần (${ch === 'vshorts' ? 'Vshorts' : 'VDBSP'})</button>
+            <button type="button" onclick="qldtApproveAllReadyInWeek()">Duyệt hàng loạt các mã đạt chuẩn</button>
           </div>
+        </div>
+
+        <div class="toolbar">
+          <strong>Tổng hợp & Đối soát chống trùng:</strong>
+          <span class="ps-badge ${audit.approvedSlots === 12 ? 'ps-badge-approved' : 'ps-badge-pending'}">Đã duyệt ${audit.approvedSlots}/${audit.filledSlots} mã</span>
+          <span class="ps-badge ${audit.codeDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${audit.codeDup === 0 ? '✓ 0 trùng mã' : `✕ ${audit.codeDup} trùng mã`}</span>
+          <span class="ps-badge ${audit.contentDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${audit.contentDup === 0 ? '✓ 0 trùng nội dung' : `✕ ${audit.contentDup} trùng nội dung`}</span>
+          <span class="ps-badge ${audit.photoDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${audit.photoDup === 0 ? '✓ 0 trùng hình ảnh' : `✕ ${audit.photoDup} trùng ảnh`}</span>
+        </div>
+
+        <div class="ps-export-config">
+          <label>Thư mục giải nén ảnh/video trên Windows
+            <input value="${esc(qldtState.exportFolder)}" onchange="qldtSetExportOpt('exportFolder',this.value)" placeholder="D:\\VSHORTS_NHOBH">
+          </label>
+          <label>Cột Giá
+            <select onchange="qldtSetExportOpt('exportPriceMode',this.value)">
+              <option value="per_m2" ${qldtState.exportPriceMode === 'per_m2' ? 'selected' : ''}>Triệu/m² (chuẩn VDBSP/Vshorts)</option>
+              <option value="total" ${qldtState.exportPriceMode === 'total' ? 'selected' : ''}>Giá tổng (tỷ)</option>
+            </select>
+          </label>
+          <label>Phân tách danh sách ảnh
+            <select onchange="qldtSetExportOpt('exportImageSep',this.value)">
+              <option value=";" ${qldtState.exportImageSep === ';' ? 'selected' : ''}>Dấu chấm phẩy (;)</option>
+              <option value="newline" ${qldtState.exportImageSep === 'newline' ? 'selected' : ''}>Xuống dòng</option>
+              <option value="pipe" ${qldtState.exportImageSep === 'pipe' ? 'selected' : ''}>Gạch đứng (|)</option>
+            </select>
+          </label>
         </div>
 
         <div class="ps-slots-2">
-          <button type="button" class="ps-form-pill ${ch === 'vshorts' ? 'active' : ''}" onclick="psSwitchScheduleChannel('vshorts')">
-            <strong>Nhóm kênh Nhà ở Biên Hòa (phần mềm Vshorts)</strong>
-            <span>2 bài/video mỗi ngày · Đã xếp ${auditVshorts.total}/14 slot tuần</span>
-          </button>
-          <button type="button" class="ps-form-pill ${ch === 'vdbsp' ? 'active' : ''}" onclick="psSwitchScheduleChannel('vdbsp')">
-            <strong>Website BĐS (phần mềm VDBSP)</strong>
-            <span>2 tin mỗi ngày · Đã xếp ${auditVdbsp.total}/14 slot tuần</span>
-          </button>
-        </div>
-
-        <div class="toolbar">
-          <strong>Kiểm tra chống trùng tuần (${ch === 'vshorts' ? 'Vshorts' : 'VDBSP'}):</strong>
-          <span class="ps-badge ${curAudit.codeDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${curAudit.codeDup === 0 ? '✓ 0 trùng mã BĐS' : `✕ ${curAudit.codeDup} trùng mã`}</span>
-          <span class="ps-badge ${curAudit.contentDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${curAudit.contentDup === 0 ? '✓ 0 trùng nội dung' : `✕ ${curAudit.contentDup} trùng nội dung`}</span>
-          <span class="ps-badge ${curAudit.photoDup === 0 ? 'ps-badge-approved' : 'ps-badge-revision'}">${curAudit.photoDup === 0 ? '✓ 0 trùng hình ảnh' : `✕ ${curAudit.photoDup} trùng ảnh`}</span>
-        </div>
-
-        ${approvedList.length === 0 ? '<p class="orange">Chưa có mã nào Đã duyệt (đủ 3–5 ảnh thực tế). Hãy duyệt mã tại tab "Nhập/Soạn bản nháp" trước.</p>' : ''}
-
-        <div class="ps-schedule-list">
-          ${dates.map(dateKey => {
-            const vn = vnDateLabel(dateKey);
-            const day = chanDays[dateKey] || { morning: null, afternoon: null };
-            const countDay = [day.morning, day.afternoon].filter(s => (typeof s === 'string' ? s : s?.id)).length;
-            return `<div class="ps-day-card">
-              <div class="ps-day-head"><strong>${vn.wd} · ${vn.ddmm}</strong><span class="muted">${countDay}/2 bài/video (${ch === 'vshorts' ? 'Vshorts' : 'VDBSP'})</span></div>
-              <div class="ps-slots-2">
-                ${[['morning', 'Ca Sáng (09:10)', day.morning], ['afternoon', 'Ca Chiều (15:10)', day.afternoon]].map(([shift, label, slotObj]) => {
-                  const curId = typeof slotObj === 'string' ? slotObj : (slotObj?.id || '');
-                  const curFmt = (typeof slotObj === 'object' && slotObj?.format) ? slotObj.format : 'post';
-                  const chosen = db.properties.find(p => p.id === curId);
-                  return `<div class="ps-slot ${chosen ? 'filled' : ''}">
-                    <div class="ps-day-head">
-                      <strong>${label}</strong>
-                      ${ch === 'vshorts' && chosen ? `<select onchange="psAssignScheduleSlot('${dateKey}','${shift}','${esc(curId)}',this.value)" style="width:auto;padding:3px 6px;font-size:12px">
-                        <option value="post" ${curFmt === 'post' ? 'selected' : ''}>Bài viết</option>
-                        <option value="video" ${curFmt === 'video' ? 'selected' : ''}>Video</option>
-                      </select>` : ''}
-                    </div>
-                    <select onchange="psAssignScheduleSlot('${dateKey}','${shift}',this.value,'${curFmt}')">
-                      <option value="">-- Trống --</option>
-                      ${approvedList.map(p => {
-                        const code = propertyCodeText(p.propertyCode) || p.name;
-                        const usedAt = usedInWeek.get(p.id);
-                        const disabled = Boolean(usedAt) && p.id !== curId;
-                        return `<option value="${esc(p.id)}" ${p.id === curId ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(code)} · ${esc(savedLocation(p).ward || '')}${disabled ? ` (đã xếp ${usedAt})` : ''}</option>`;
-                      }).join('')}
-                    </select>
-                    ${chosen ? `<small class="muted">${esc(chosen.listingTitle || '')}</small>` : ''}
-                  </div>`;
-                }).join('')}
-              </div>
-            </div>`;
-          }).join('')}
-        </div>
-      </section>
-
-      <section class="ps-shell">
-        <h2>Xuất hàng loạt Excel (.xlsx) / CSV cho Vshorts & VDBSP</h2>
-        <p class="muted">Khóa an toàn: chỉ xuất mã <strong>Đã duyệt</strong> & đủ <strong>3–5 ảnh thực tế</strong>. Cột Chiều dài luôn để trống; điện thoại <code>${FIXED_PHONE}</code> giữ dạng văn bản.</p>
-
-        <div class="ps-export-config">
-          <label>Kênh & Phần mềm đích
-            <select onchange="psSetExportOpt('exportTarget',this.value)">
-              <option value="vshorts" ${psState.exportTarget === 'vshorts' ? 'selected' : ''}>Vshorts – Nhóm kênh Nhà ở Biên Hòa (12 cột A–L · dòng 4+)</option>
-              <option value="vdbsp" ${psState.exportTarget === 'vdbsp' ? 'selected' : ''}>VDBSP – Website (14 cột A–N · dòng 3+)</option>
-            </select>
-          </label>
-          <label>Nguồn xuất
-            <select onchange="psSetExportOpt('exportMode',this.value)">
-              <option value="schedule" ${psState.exportMode === 'schedule' ? 'selected' : ''}>Theo Lịch đăng hàng tuần</option>
-              <option value="selected" ${psState.exportMode === 'selected' ? 'selected' : ''}>Chọn theo mã Đã duyệt</option>
-            </select>
-          </label>
-          <label>Cột Giá
-            <select onchange="psSetExportOpt('exportPriceMode',this.value)">
-              <option value="per_m2" ${psState.exportPriceMode === 'per_m2' ? 'selected' : ''}>Triệu/m² (chuẩn VDBSP/Vshorts)</option>
-              <option value="total" ${psState.exportPriceMode === 'total' ? 'selected' : ''}>Giá tổng (tỷ)</option>
-            </select>
-          </label>
-          <label>Nội dung bài
-            <select onchange="psSetExportOpt('exportContentSource',this.value)">
-              <option value="facebook" ${psState.exportContentSource === 'facebook' ? 'selected' : ''}>Bản nháp Facebook</option>
-              <option value="zalo" ${psState.exportContentSource === 'zalo' ? 'selected' : ''}>Bản nháp Zalo</option>
-            </select>
-          </label>
-          <label>Thư mục ảnh trên Windows
-            <input value="${esc(psState.exportFolder)}" onchange="psSetExportOpt('exportFolder',this.value)" placeholder="D:\\VDBSP">
-          </label>
-          <label>Phân tách ảnh
-            <select onchange="psSetExportOpt('exportImageSep',this.value)">
-              <option value=";" ${psState.exportImageSep === ';' ? 'selected' : ''}>Dấu chấm phẩy (;)</option>
-              <option value="newline" ${psState.exportImageSep === 'newline' ? 'selected' : ''}>Xuống dòng</option>
-              <option value="pipe" ${psState.exportImageSep === 'pipe' ? 'selected' : ''}>Gạch đứng (|)</option>
-            </select>
-          </label>
-        </div>
-
-        ${psState.exportMode === 'schedule' ? `
-          <div class="toolbar">
-            <label>Từ ngày<input type="date" value="${esc(psState.exportStart)}" onchange="psSetExportOpt('exportStart',this.value)"></label>
-            <label>Đến ngày<input type="date" value="${esc(psState.exportEnd)}" onchange="psSetExportOpt('exportEnd',this.value)"></label>
+          <div class="ps-day-card">
+            <h3>1. Xuất Vshorts – Bài viết (3 tài khoản: Profile · Page · YouTube)</h3>
+            <p class="muted">12 cột A–L (tiêu đề dòng 3, dữ liệu dòng 4), ${validRows.length * 3} bài viết, cột Chiều dài trống, SĐT <code>${FIXED_PHONE}</code> dạng văn bản.</p>
+            <div class="toolbar">
+              <button type="button" class="primary" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vshorts_articles','xlsx')">Excel (.xlsx)</button>
+              <button type="button" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vshorts_articles','csv')">CSV (.csv)</button>
+              <button type="button" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vshorts_articles','zip')">ZIP (Excel + 3 bộ ảnh kho)</button>
+            </div>
           </div>
-        ` : `
-          <fieldset class="ps-approved-picker">
-            <legend>Chọn mã Đã duyệt để xuất (${psState.exportSelectedIds.size}/${approvedList.length})</legend>
-            ${approvedList.length === 0 ? '<p class="muted">Chưa có mã Đã duyệt.</p>' : `<div class="export-choices">${approvedList.map(p => {
-              const code = propertyCodeText(p.propertyCode) || p.name;
-              const cnt = (p.selectedListingPhotos || []).length;
-              return `<label class="export-choice"><input type="checkbox" ${psState.exportSelectedIds.has(p.id) ? 'checked' : ''} onchange="psToggleExportId('${esc(p.id)}',this.checked)"> <strong>${esc(code)}</strong> · ${esc(savedLocation(p).ward || '')} (${cnt} ảnh)</label>`;
-            }).join('')}</div>`}
-          </fieldset>
-        `}
 
-        <div class="toolbar">
-          <button type="button" class="primary" onclick="psDownloadExport('xlsx')" ${preview.rows.length ? '' : 'disabled'}>Xuất Excel (.xlsx)</button>
-          <button type="button" onclick="psDownloadExport('csv')" ${preview.rows.length ? '' : 'disabled'}>Xuất CSV (.csv UTF-8)</button>
-          <button type="button" onclick="psDownloadExport('zip')" ${preview.rows.length ? '' : 'disabled'}>Xuất ZIP (Excel + 3–5 ảnh/mã)</button>
-          <span id="ps-export-status" class="muted" role="status">${preview.rows.length} tin hợp lệ sẵn sàng xuất.</span>
+          <div class="ps-day-card">
+            <h3>2. Xuất Vshorts – Video (4 nền tảng: Reel · Thước Phim · Short · TikTok)</h3>
+            <p class="muted">12 cột A–L, ${validRows.length} video (${validRows.length * 4} lượt đăng 4 nền tảng), kèm tệp video từ Kho Hàng BĐS.</p>
+            <div class="toolbar">
+              <button type="button" class="primary" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vshorts_videos','xlsx')">Excel (.xlsx)</button>
+              <button type="button" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vshorts_videos','csv')">CSV (.csv)</button>
+              <button type="button" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vshorts_videos','zip')">ZIP (Excel + Video kho)</button>
+            </div>
+          </div>
+
+          <div class="ps-day-card">
+            <h3>3. Xuất VDBSP – Website (14 cột A–N, dữ liệu từ dòng 3)</h3>
+            <p class="muted">${validRows.length} tin đăng website, cột Chiều dài trống, SĐT <code>${FIXED_PHONE}</code> dạng văn bản.</p>
+            <div class="toolbar">
+              <button type="button" class="primary" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vdbsp','xlsx')">Excel (.xlsx)</button>
+              <button type="button" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vdbsp','csv')">CSV (.csv)</button>
+              <button type="button" ${validRows.length ? '' : 'disabled'} onclick="qldtDownloadExport('vdbsp','zip')">ZIP (Excel + Ảnh kho)</button>
+            </div>
+          </div>
+
+          <div class="ps-day-card">
+            <h3>4. Xuất tài liệu tổng hợp chờ duyệt</h3>
+            <p class="muted">Xuất toàn bộ bài viết (Profile / Page / YouTube) và kịch bản Video tuần này ra 1 tệp văn bản để kiểm duyệt hoặc sao chép nhanh.</p>
+            <div class="toolbar">
+              <button type="button" ${audit.filledSlots ? '' : 'disabled'} onclick="qldtDownloadMarkdownBrief()">Tải bản tổng hợp (.md)</button>
+            </div>
+          </div>
         </div>
 
-        ${preview.rows.length ? `
-          <div class="scroll">
-            <table>
-              <thead><tr>${preview.headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
-              <tbody>
-                ${preview.rows.map(r => `<tr>${r.cells.map(c => `<td title="${esc(c)}">${esc(String(c ?? '').slice(0, 60))}${String(c ?? '').length > 60 ? '…' : ''}</td>`).join('')}</tr>`).join('')}
-              </tbody>
-            </table>
-          </div>
-        ` : ''}
+        <p id="qldt-export-status" class="muted" role="status"></p>
+
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr><th>Ngày / Ca</th><th>Mã BĐS</th><th>Khu vực · Giá</th><th>Profile</th><th>Page</th><th>YouTube</th><th>Video (4 kênh)</th><th>Duyệt</th></tr>
+            </thead>
+            <tbody>
+              ${audit.slotSummaries.map(s => {
+                const p = s.property;
+                if (!p) return '';
+                const pk = getPropertyPack(p);
+                const code = propertyCodeText(p.propertyCode) || p.name || p.id;
+                return `<tr>
+                  <td><strong>${s.meta.weekday}</strong> ${s.meta.dateVN}<br><small>${s.meta.shiftLabel}</small></td>
+                  <td><strong>${esc(code)}</strong></td>
+                  <td>${esc(savedLocation(p).ward || '')}<br><small>${esc(formatPriceShortFromKho(p) || '')}</small></td>
+                  <td>${pk.articles.profile.body ? '✓ Bài' : '—'} · ${(pk.articles.profile.photos || []).length} ảnh</td>
+                  <td>${pk.articles.page.body ? '✓ Bài' : '—'} · ${(pk.articles.page.photos || []).length} ảnh</td>
+                  <td>${pk.articles.youtube.body ? '✓ Bài' : '—'} · ${(pk.articles.youtube.photos || []).length} ảnh</td>
+                  <td>${pk.video.cloudFile ? '✓ File Video' : pk.video.script ? '✓ Kịch bản' : '—'}</td>
+                  <td><button type="button" class="${pk.approved ? 'primary' : ''}" onclick="qldtToggleApproveProp('${esc(p.id)}')">${pk.approved ? '✓ Đã duyệt' : 'Duyệt'}</button></td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="8" class="muted">Chưa có sản phẩm nào được chọn cho tuần này.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
       </section>
     `;
   }
 
-  function gatherExportEntriesForStudio(approvedList) {
-    const byId = new Map(approvedList.map(p => [p.id, p]));
-    if (psState.exportMode === 'schedule') {
-      const ws = ensureWeeklySchedule();
-      const chanDays = ws[psState.exportTarget === 'vshorts' ? 'vshorts' : 'vdbsp'] || {};
-      const dates = Object.keys(chanDays)
-        .filter(d => (!psState.exportStart || d >= psState.exportStart) && (!psState.exportEnd || d <= psState.exportEnd))
-        .sort();
-      const out = [];
-      for (const dateKey of dates) {
-        const day = chanDays[dateKey];
-        const vn = vnDateLabel(dateKey).ddmm;
-        const mId = typeof day?.morning === 'string' ? day.morning : day?.morning?.id;
-        const aId = typeof day?.afternoon === 'string' ? day.afternoon : day?.afternoon?.id;
-        if (mId && byId.has(mId)) out.push({ property: byId.get(mId), dateVN: vn, shiftLabel: 'Sáng (09:10)' });
-        if (aId && byId.has(aId)) out.push({ property: byId.get(aId), dateVN: vn, shiftLabel: 'Chiều (15:10)' });
-      }
-      return out;
-    }
-    return [...psState.exportSelectedIds].filter(id => byId.has(id)).map(id => ({ property: byId.get(id), dateVN: '', shiftLabel: '' }));
+  // Export Builders
+  function buildCsvParts(headers, rows) {
+    const q = v => {
+      const s = v === null || v === undefined ? '' : String(v);
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    return ['\uFEFF' + [headers.map(q).join(','), ...rows.map(r => r.map(q).join(','))].join('\r\n')];
   }
 
-  // Global handlers exposed cleanly for inline onclicks
-  window.publishStudioView = renderPublishStudioView;
-  window.scheduleExportStudioView = renderScheduleExportView;
-  window.psMountHooks = () => {
-    if (tab === 'Nhập/Soạn bản nháp') {
-      if (psState.subtab === 'compose' && psState.draftValues?.id && !psState.photosCache.has(psState.draftValues.id)) {
-        loadPropertyMarketingPhotos(psState.draftValues.id).then(() => { if (tab === 'Nhập/Soạn bản nháp') render(); });
-      }
-      if (psState.subtab === 'review' && psState.reviewActiveId && !psState.photosCache.has(psState.reviewActiveId)) {
-        loadPropertyMarketingPhotos(psState.reviewActiveId).then(() => { if (tab === 'Nhập/Soạn bản nháp') render(); });
-      }
-    }
-  };
-
-  window.psSwitchSubtab = st => { psState.subtab = st; render(); };
-  window.psStartNewBlank = () => {
-    psState.mode = 'new';
-    psState.selectedPropertyId = '';
-    psState.draftValues = blankDraftForm(psState.formGroup);
-    render();
-  };
-  window.psSelectFormGroup = fg => {
-    const cur = readComposeFormFromDom();
-    psState.formGroup = fg;
-    psState.draftValues = { ...cur, formGroup: fg };
-    render();
-  };
-  window.psLoadExistingProperty = async id => {
-    if (!id) return window.psStartNewBlank();
-    const p = db.properties.find(x => x.id === id);
-    if (!p) return;
-    psState.mode = 'existing';
-    psState.selectedPropertyId = p.id;
-    psState.draftValues = propertyToDraftForm(p);
-    psState.formGroup = psState.draftValues.formGroup;
-    render();
-    await loadPropertyMarketingPhotos(p.id, true);
-    if (tab === 'Soạn & Duyệt tin') render();
-  };
-  window.psSwitchDraftChannel = ch => {
-    psState.draftValues = readComposeFormFromDom();
-    psState.draftChannel = ch;
-    render();
-  };
-  window.psGenerateDraft = () => {
-    const cur = readComposeFormFromDom();
-    const gen = buildBienHoaDrafts(cur);
-    psState.draftValues = {
-      ...cur,
-      listingTitle: gen.title,
-      listingContent: gen.facebookDraft,
-      zaloDraft: gen.zaloDraft,
-    };
-    render();
-    if ($('ps-save-msg')) $('ps-save-msg').textContent = 'Đã tạo bản nháp Facebook & Zalo từ đúng dữ kiện bạn nhập (không bịa).';
-  };
-  window.psEnsureFixedContact = () => {
-    const cur = readComposeFormFromDom();
-    const ensure = s => {
-      const t = String(s || '').trim();
-      if (!t) return `☎️ Liên hệ: ${FIXED_CONTACT}`;
-      return t.includes(FIXED_CONTACT) ? t : `${t}\n☎️ Liên hệ: ${FIXED_CONTACT}`;
-    };
-    psState.draftValues = { ...cur, listingContent: ensure(cur.listingContent), zaloDraft: ensure(cur.zaloDraft) };
-    render();
-  };
-  window.psCopyCurrentDraft = async () => {
-    const cur = readComposeFormFromDom();
-    const txt = psState.draftChannel === 'zalo' ? cur.zaloDraft : cur.listingContent;
-    if (!txt) return alert('Bấm "Tạo bản nháp" trước khi sao chép.');
-    try {
-      await navigator.clipboard.writeText(txt);
-      if ($('ps-save-msg')) $('ps-save-msg').textContent = `Đã sao chép bản nháp ${psState.draftChannel === 'zalo' ? 'Zalo' : 'Facebook'}.`;
-    } catch { alert('Không truy cập được clipboard.'); }
-  };
-
-  window.psSaveCompose = async targetPublishStatus => {
-    if (!user || busy) return;
-    const f = readComposeFormFromDom();
-    const code = propertyCodeText(f.propertyCode);
-    if (!code) return alert('Vui lòng nhập Mã sản phẩm.');
-    if (hasDuplicatePropertyCode(code, db.properties, f.id || null)) {
-      return alert(`Mã sản phẩm "${code}" đã tồn tại trong kho.`);
-    }
-    const gen = buildBienHoaDrafts(f);
-    const title = f.listingTitle || gen.title;
-    const fb = f.listingContent || gen.facebookDraft;
-    const zalo = f.zaloDraft || gen.zaloDraft;
-    const priceVnd = parsePriceToVnd(f.priceInput, f.priceUnit);
-
-    const existing = f.id ? db.properties.find(p => p.id === f.id) : null;
-    const fg = f.formGroup || 'nha';
-    const record = existing ? { ...existing } : {
-      id: uid(),
-      status: 'Đang bán',
-      createdAt: today(),
-      province: dongNaiCity,
-    };
-
-    // STRICT: Never set or preserve fabricated length when editing in this 3-form studio
-    delete record.length;
-
-    Object.assign(record, {
-      propertyCode: code,
-      name: title || code,
-      type: FORM_META[fg].dbType,
-      publishFormGroup: fg,
-      publishSubType: f.subType,
-      province: record.province || dongNaiCity,
-      ward: dongNaiUnit(f.ward) || f.ward,
-      street: f.street,
-      neighborhood: f.neighborhood,
-      publishLocationHighlight: f.locationHighlight,
-      landArea: fg === 'can_ho' ? '' : f.landArea,
-      floorArea: fg === 'can_ho' ? f.landArea : (fg === 'nha' ? f.floorArea : ''),
-      width: f.width,
-      floors: fg === 'nha' ? f.floors : '',
-      structure: fg === 'nha' ? f.structure : '',
-      bedrooms: fg !== 'dat' ? f.bedrooms : '',
-      bathrooms: fg !== 'dat' ? f.bathrooms : '',
-      landUse: fg === 'dat' ? f.landUse : '',
-      direction: f.direction,
-      legal: f.legal,
-      constructionCompletion: fg === 'nha' ? f.constructionCompletion : '',
-      roadWidth: f.roadWidth,
-      roadAccess: f.roadAccess,
-      roadConnection: f.roadConnection,
-      condition: f.condition,
-      furnishing: f.furnishing,
-      publishTowerFloor: fg === 'can_ho' ? f.towerFloor : '',
-      publishViewDirection: fg === 'can_ho' ? f.viewDirection : '',
-      priceVnd: priceVnd !== null ? priceVnd : '',
-      publishPriceNote: f.priceNote,
-      publishHighlights: f.highlights,
-      publishAmenities: f.amenities,
-      publicAmenities: [f.amenities, f.connectivity].filter(Boolean).join('\n'),
-      publishConnectivity: f.connectivity,
-      listingTitle: title,
-      listingContent: fb,
-      zaloDraft: zalo,
-      selectedListingPhotos: Array.isArray(f.selectedListingPhotos) ? f.selectedListingPhotos : [],
-      listingPhoto: (f.selectedListingPhotos || [])[0] || record.listingPhoto || '',
-      publishStatus: targetPublishStatus || f.publishStatus || 'draft',
-      updatedAt: today(),
+  function buildXlsxParts(title, headers, rows, isVshorts) {
+    const sheetRows = isVshorts ? [[title], [], headers, ...rows] : [[title], headers, ...rows];
+    const widths = isVshorts
+      ? [16, 16, 24, 14, 10, 15, 44, 68, 15, 52, 12, 14]
+      : [14, 14, 16, 16, 24, 14, 10, 15, 44, 68, 15, 52, 14, 14];
+    const phoneIdx = isVshorts ? 8 : 10;
+    return buildXlsxWorkbook(sheetRows, {
+      sheetName: isVshorts ? 'Vshorts_Import' : 'VDBSP_Import',
+      columnCount: headers.length,
+      columns: widths.map((width, index) => ({ width, text: index === phoneIdx })),
+      headingRows: isVshorts ? 3 : 2,
     });
+  }
 
-    if (existing) {
-      const idx = db.properties.findIndex(p => p.id === existing.id);
-      db.properties[idx] = record;
-    } else {
-      db.properties.unshift(record);
-    }
+  function computePriceCell(p) {
+    const vnd = typeof propertyPriceVnd === 'function' ? propertyPriceVnd(p) : null;
+    if (!vnd || vnd <= 0) return '';
+    if (qldtState.exportPriceMode === 'total') return formatPriceShortFromKho(p);
+    const areaVal = Number(String(propertyType(p.type) === 'Chung cư' ? (p.floorArea || p.landArea || '') : (p.landArea || '')).replace(',', '.'));
+    return Number.isFinite(areaVal) && areaVal > 0 ? Number((vnd / areaVal / 1e6).toFixed(2)) : '';
+  }
 
-    psState.draftValues = propertyToDraftForm(record);
-    const ok = await save();
-    if (ok) {
-      await loadPropertyMarketingPhotos(record.id, true);
-      render();
-      if ($('ps-save-msg')) {
-        $('ps-save-msg').textContent = targetPublishStatus === 'pending'
-          ? `Đã lưu mã ${code} và chuyển sang hàng đợi Duyệt.`
-          : `Đã lưu riêng sản phẩm ${code} lên Kho hàng trực tuyến.`;
+  // =========================================================================
+  // EXPOSED HOOKS & EVENT HANDLERS
+  // =========================================================================
+  window.qldtStep1View = renderStep1WeeklyPlanView;
+  window.qldtStep2View = renderStep2SelectProductsView;
+  window.qldtStep3View = renderStep3CreateContentView;
+  window.qldtStep4View = renderStep4SummaryExportView;
+
+  window.psMountHooks = () => {
+    if (tab === 'Tạo nội dung & Video') {
+      const plan = ensureWeeklyPlan(getCurrentWeekStart());
+      const pid = plan.slots[qldtState.activeSlotIndex];
+      if (pid && !qldtState.mediaCache.has(pid) && qldtState.mediaLoadingId !== pid) {
+        loadPropertyKhoMedia(pid).then(() => { if (tab === 'Tạo nội dung & Video') render(); });
+      }
+      if (qldtState.contentSubMode === 'video' && typeof window.vsMountEmbedded === 'function') {
+        window.vsMountEmbedded();
       }
     }
   };
 
-  window.psUploadPhotos = async filesList => {
-    const f = readComposeFormFromDom();
-    if (!f.id || !user || !client) return alert('Lưu nháp sản phẩm trước khi tải ảnh.');
-    const files = Array.from(filesList || []).filter(file => /^image\//.test(file.type));
-    if (!files.length) return;
-    const storage = client.storage.from(mediaBucket);
-    const root = `${user.id}/${f.id}/marketing`;
-    const selected = Array.isArray(f.selectedListingPhotos) ? [...f.selectedListingPhotos] : [];
-    for (const file of files) {
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-      const safeName = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
-      const { error } = await storage.upload(`${root}/${safeName}`, file, { contentType: file.type, upsert: false });
-      if (error) { alert('Lỗi tải ảnh: ' + error.message); continue; }
-      if (selected.length < MAX_PHOTOS) selected.push(safeName);
-    }
-    const p = db.properties.find(x => x.id === f.id);
-    if (p) {
-      p.selectedListingPhotos = selected;
-      if (!p.coverImage && selected[0]) p.coverImage = selected[0];
-      p.listingPhoto = selected[0] || '';
-      psState.draftValues = { ...f, selectedListingPhotos: selected };
-      await save();
-    }
-    await loadPropertyMarketingPhotos(f.id, true);
+  window.qldtShiftWeek = delta => {
+    qldtState.weekStart = addDaysYmd(getCurrentWeekStart(), delta);
     render();
   };
 
-  window.psReloadPhotos = async () => {
-    if (!psState.draftValues?.id) return;
-    await loadPropertyMarketingPhotos(psState.draftValues.id, true);
+  window.qldtSetFilter = (key, val) => {
+    qldtState[key] = val;
+    render();
+  };
+  window.qldtResetFilters = () => {
+    qldtState.filterOwnerRole = '';
+    qldtState.filterOwnerName = '';
+    qldtState.filterType = '';
+    qldtState.filterWard = '';
+    qldtState.filterSearch = '';
     render();
   };
 
-  window.psTogglePhoto = name => {
-    const cur = readComposeFormFromDom();
-    const list = Array.isArray(cur.selectedListingPhotos) ? [...cur.selectedListingPhotos] : [];
-    const idx = list.indexOf(name);
-    if (idx >= 0) {
-      list.splice(idx, 1);
-    } else {
-      if (list.length >= MAX_PHOTOS) return alert(`Mỗi tin chỉ chọn tối đa ${MAX_PHOTOS} ảnh thực tế.`);
-      list.push(name);
-    }
-    psState.draftValues = { ...cur, selectedListingPhotos: list };
-    render();
-  };
-
-  window.psMovePhoto = (name, dir) => {
-    const cur = readComposeFormFromDom();
-    const list = Array.isArray(cur.selectedListingPhotos) ? [...cur.selectedListingPhotos] : [];
-    const idx = list.indexOf(name);
-    const next = idx + dir;
-    if (idx < 0 || next < 0 || next >= list.length) return;
-    [list[idx], list[next]] = [list[next], list[idx]];
-    psState.draftValues = { ...cur, selectedListingPhotos: list };
-    render();
-  };
-
-  window.psSetReviewFilter = val => { psState.reviewFilter = val; render(); };
-  window.psSelectReviewItem = async id => {
-    psState.reviewActiveId = id;
-    render();
-    await loadPropertyMarketingPhotos(id);
-    if (tab === 'Soạn & Duyệt tin' && psState.subtab === 'review') render();
-  };
-  window.psToggleReviewCheck = (id, checked) => {
-    if (checked) psState.reviewChecked.add(id);
-    else psState.reviewChecked.delete(id);
-    render();
-  };
-  window.psOpenInComposer = async id => {
-    psState.subtab = 'compose';
-    await window.psLoadExistingProperty(id);
-  };
-  window.psApplyReview = async (id, nextStatus) => {
+  window.qldtAssignWeekSlot = async (slotIdx, pid) => {
     if (!user || busy) return;
-    const p = db.properties.find(x => x.id === id);
-    if (!p) return;
-    if (nextStatus === 'approved') {
-      const chk = evaluatePropertyReadiness(p);
-      if (!chk.ready) return alert('Chưa đủ điều kiện duyệt:\n- ' + chk.missing.join('\n- '));
-    }
-    p.publishStatus = nextStatus;
-    p.publishReviewNote = $('ps-review-note')?.value?.trim() || '';
-    p.publishApprovedAt = nextStatus === 'approved' ? vnNowText() : '';
-    await save();
-  };
-  window.psBatchApprove = async () => {
-    if (!user || busy || !psState.reviewChecked.size) return;
-    const approved = [], skipped = [];
-    for (const id of psState.reviewChecked) {
-      const p = db.properties.find(x => x.id === id);
-      if (!p) continue;
-      if (evaluatePropertyReadiness(p).ready) {
-        p.publishStatus = 'approved';
-        p.publishApprovedAt = vnNowText();
-        approved.push(propertyCodeText(p.propertyCode) || p.name);
-      } else {
-        skipped.push(propertyCodeText(p.propertyCode) || p.name);
-      }
-    }
-    psState.reviewChecked.clear();
-    if (approved.length) await save();
-    alert(`Đã duyệt ${approved.length} mã.` + (skipped.length ? ` Bỏ qua ${skipped.length} mã chưa đủ chuẩn: ${skipped.join(', ')}` : ''));
-  };
-
-  // Weekly 2-Channel Schedule & Export handlers
-  window.psSwitchScheduleChannel = ch => {
-    psState.scheduleChannel = ch;
-    psState.exportTarget = ch;
-    render();
-  };
-  window.psShiftWeek = delta => {
-    const nextStart = addDaysYmd(getMondayYmd(psState.scheduleStart), delta);
-    psState.scheduleStart = nextStart;
-    psState.exportStart = nextStart;
-    psState.exportEnd = addDaysYmd(nextStart, 6);
-    render();
-  };
-  window.psAssignScheduleSlot = async (dateKey, shift, pid, format = 'post') => {
-    if (!user || busy) return;
-    const ws = ensureWeeklySchedule();
-    const ch = psState.scheduleChannel || 'vshorts';
-    if (!ws[ch][dateKey]) ws[ch][dateKey] = { morning: null, afternoon: null };
-    if (!pid) {
-      ws[ch][dateKey][shift] = null;
-      if (!ws[ch][dateKey].morning && !ws[ch][dateKey].afternoon) delete ws[ch][dateKey];
-      return save();
-    }
-    const cand = db.properties.find(p => p.id === pid);
-    if (!cand) return;
-    const err = checkWeeklyConflict(ch, dateKey, shift, cand);
-    if (err) {
-      alert(err);
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    if (pid && plan.slots.some((x, i) => x === pid && i !== slotIdx)) {
+      alert('Sản phẩm này đã được chọn ở một vị trí khác trong tuần.');
       return render();
     }
-    ws[ch][dateKey][shift] = { id: pid, format: ch === 'vshorts' ? format : 'post' };
-    await save();
-  };
-  window.psAutoFillSchedule = async () => {
-    if (!user || busy) return;
-    const ws = ensureWeeklySchedule();
-    const ch = psState.scheduleChannel || 'vshorts';
-    const weekStart = getMondayYmd(psState.scheduleStart);
-    const dates = Array.from({ length: 7 }, (_, i) => addDaysYmd(weekStart, i));
-    const candidates = db.properties.filter(p => p.publishStatus === 'approved' && evaluatePropertyReadiness(p).ready);
-    let assigned = 0;
-    for (const dateKey of dates) {
-      if (!ws[ch][dateKey]) ws[ch][dateKey] = { morning: null, afternoon: null };
-      for (const sh of ['morning', 'afternoon']) {
-        const cur = ws[ch][dateKey][sh];
-        if (typeof cur === 'string' ? cur : cur?.id) continue;
-        const pick = candidates.find(c => !checkWeeklyConflict(ch, dateKey, sh, c));
-        if (!pick) continue;
-        ws[ch][dateKey][sh] = { id: pick.id, format: 'post' };
-        assigned++;
-      }
-      if (!ws[ch][dateKey].morning && !ws[ch][dateKey].afternoon) delete ws[ch][dateKey];
-    }
-    if (!assigned) return alert('Không còn mã Đã duyệt mới khác mã/nội dung/hình ảnh để xếp thêm trong tuần này.');
+    plan.slots[slotIdx] = pid || '';
+    plan.updatedAt = vnNowText();
     await save();
   };
 
-  window.psSetExportOpt = (key, val) => { psState[key] = val; render(); };
-  window.psToggleExportId = (id, checked) => {
-    if (checked) psState.exportSelectedIds.add(id);
-    else psState.exportSelectedIds.delete(id);
+  window.qldtToggleProductInWeek = async (pid, checked) => {
+    if (!user || busy) return;
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    if (!checked) {
+      const idx = plan.slots.indexOf(pid);
+      if (idx >= 0) plan.slots[idx] = '';
+    } else {
+      if (plan.slots.includes(pid)) return;
+      const emptyIdx = plan.slots.indexOf('');
+      if (emptyIdx < 0) {
+        alert('Tuần này đã đủ tối đa 12 sản phẩm BĐS (2 bài/ngày × 6 ngày). Hãy bỏ bớt 1 mã trước khi chọn thêm.');
+        return render();
+      }
+      plan.slots[emptyIdx] = pid;
+    }
+    plan.updatedAt = vnNowText();
+    await save();
+  };
+
+  window.qldtAutoSuggest12 = async () => {
+    if (!user || busy) return;
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    const pool = getFilteredKhoProducts().filter(p => p.status === 'Đang bán' || !p.status);
+    if (!pool.length) return alert('Không có sản phẩm Đang bán nào khớp bộ lọc trong kho.');
+    const existing = new Set(plan.slots.filter(Boolean));
+    // Prefer properties with code, price, area, and distinct wards
+    const ranked = pool
+      .filter(p => !existing.has(p.id))
+      .sort((a, b) => {
+        const score = x => (propertyCodeText(x.propertyCode) ? 2 : 0) + (propertyPriceVnd(x) ? 2 : 0) + (x.landArea || x.floorArea ? 2 : 0) + (x.coverImage || x.listingPhoto ? 3 : 0);
+        return score(b) - score(a);
+      });
+    let added = 0;
+    for (let i = 0; i < 12; i++) {
+      if (!plan.slots[i] && ranked.length) {
+        plan.slots[i] = ranked.shift().id;
+        added++;
+      }
+    }
+    if (!added) return alert('Tuần này đã đủ 12 sản phẩm hoặc không còn sản phẩm mới trong bộ lọc.');
+    plan.updatedAt = vnNowText();
+    await save();
+  };
+
+  window.qldtClearWeekSlots = async () => {
+    if (!user || busy || !confirm('Xóa toàn bộ 12 mã đã chọn cho tuần này? (Không xóa BĐS khỏi kho)')) return;
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    plan.slots = Array(12).fill('');
+    plan.updatedAt = vnNowText();
+    await save();
+  };
+
+  window.qldtOpenSlotEditor = idx => {
+    qldtState.activeSlotIndex = idx;
+    qldtState.contentSubMode = 'articles';
+    go('Tạo nội dung & Video');
+  };
+
+  window.qldtSelectActiveSlot = async idx => {
+    qldtState.activeSlotIndex = idx;
+    qldtState.statusMsg = '';
+    render();
+    const pid = ensureWeeklyPlan(getCurrentWeekStart()).slots[idx];
+    if (pid) {
+      await loadPropertyKhoMedia(pid);
+      if (tab === 'Tạo nội dung & Video') render();
+    }
+  };
+
+  window.qldtSetContentSubMode = mode => {
+    qldtState.contentSubMode = mode;
     render();
   };
 
-  window.psDownloadExport = async format => {
-    const approvedList = db.properties.filter(p => p.publishStatus === 'approved' && evaluatePropertyReadiness(p).ready);
-    const entries = gatherExportEntriesForStudio(approvedList);
-    if (!entries.length) return alert('Không có mã Đã duyệt hợp lệ nào để xuất.');
-    const { headers, rows } = buildStudioExportRows(entries, psState.exportTarget, {
-      priceMode: psState.exportPriceMode,
-      contentSource: psState.exportContentSource,
-      imageSep: psState.exportImageSep,
-      folder: psState.exportFolder,
-    });
-    const cellsList = rows.map(r => r.cells);
-    const prefix = psState.exportTarget === 'vshorts' ? 'VSHORTS' : 'VDBSP';
-    const baseName = `${prefix}_BienHoa_${rows.length}Tin_${ymdToday()}`;
-    const statusEl = $('ps-export-status');
+  window.qldtSelectArticleAccount = accKey => {
+    // Capture current textarea edits in memory before switching sub-tab
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    const p = db.properties.find(x => x.id === plan.slots[qldtState.activeSlotIndex]);
+    if (p && $('qldt-art-body')) {
+      const pk = getPropertyPack(p);
+      pk.articles[qldtState.activeArticleAccount].title = $('qldt-art-title')?.value?.trim() || '';
+      pk.articles[qldtState.activeArticleAccount].body = $('qldt-art-body')?.value?.trim() || '';
+    }
+    qldtState.activeArticleAccount = accKey;
+    render();
+  };
+
+  window.qldtRegenerateCurrentProp = async () => {
+    if (!user || busy) return;
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    const p = db.properties.find(x => x.id === plan.slots[qldtState.activeSlotIndex]);
+    if (!p) return;
+    const gen = generateKhoContentForProperty(p);
+    const pk = getPropertyPack(p);
+    pk.articles.profile.title = gen.profile.title;
+    pk.articles.profile.body = gen.profile.body;
+    pk.articles.page.title = gen.page.title;
+    pk.articles.page.body = gen.page.body;
+    pk.articles.youtube.title = gen.youtube.title;
+    pk.articles.youtube.body = gen.youtube.body;
+    pk.video.title = gen.video.title;
+    pk.video.caption = gen.video.caption;
+    pk.video.script = gen.video.script;
+    qldtState.statusMsg = `Đã tạo lại 3 bài viết khác nhau + kịch bản video cho mã ${propertyCodeText(p.propertyCode)} từ dữ liệu kho.`;
+    await save();
+  };
+
+  window.qldtAutoGenerateAll12 = async () => {
+    if (!user || busy) return;
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    let count = 0;
+    for (const pid of plan.slots.filter(Boolean)) {
+      const p = db.properties.find(x => x.id === pid);
+      if (!p) continue;
+      const gen = generateKhoContentForProperty(p);
+      const pk = getPropertyPack(p);
+      pk.articles.profile.title = gen.profile.title;
+      pk.articles.profile.body = gen.profile.body;
+      pk.articles.page.title = gen.page.title;
+      pk.articles.page.body = gen.page.body;
+      pk.articles.youtube.title = gen.youtube.title;
+      pk.articles.youtube.body = gen.youtube.body;
+      pk.video.title = gen.video.title;
+      pk.video.caption = gen.video.caption;
+      pk.video.script = gen.video.script;
+      // Also auto-split non-overlapping photos if media is already loaded
+      const media = await loadPropertyKhoMedia(p.id);
+      const imgs = media.images.map(x => x.name);
+      if (imgs.length >= 9) {
+        const per = Math.min(5, Math.floor(imgs.length / 3));
+        pk.articles.profile.photos = imgs.slice(0, per);
+        pk.articles.page.photos = imgs.slice(per, per * 2);
+        pk.articles.youtube.photos = imgs.slice(per * 2, per * 3);
+      } else if (imgs.length >= 6) {
+        pk.articles.profile.photos = imgs.slice(0, 3);
+        pk.articles.page.photos = imgs.slice(3, 6);
+        pk.articles.youtube.photos = [];
+      } else if (imgs.length > 0) {
+        pk.articles.profile.photos = imgs.slice(0, Math.min(5, imgs.length));
+        pk.articles.page.photos = [];
+        pk.articles.youtube.photos = [];
+      }
+      if (!pk.video.cloudFile && media.videos.length) {
+        pk.video.cloudFile = media.videos[0].name;
+      }
+      count++;
+    }
+    qldtState.statusMsg = `Đã tạo xong nội dung 3 bài viết + kịch bản video + tự chia ảnh không trùng cho ${count} mã trong tuần.`;
+    await save();
+  };
+
+  window.qldtAutoSplitKhoPhotos = async () => {
+    if (!user || busy) return;
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    const p = db.properties.find(x => x.id === plan.slots[qldtState.activeSlotIndex]);
+    if (!p) return;
+    const media = await loadPropertyKhoMedia(p.id, true);
+    const imgs = media.images.map(x => x.name);
+    const pk = getPropertyPack(p);
+    if (imgs.length >= 9) {
+      const per = Math.min(5, Math.floor(imgs.length / 3));
+      pk.articles.profile.photos = imgs.slice(0, per);
+      pk.articles.page.photos = imgs.slice(per, per * 2);
+      pk.articles.youtube.photos = imgs.slice(per * 2, per * 3);
+      qldtState.statusMsg = `Đã tự chia ${per}+${per}+${per} ảnh không trùng từ kho cho Profile / Page / YouTube.`;
+    } else if (imgs.length >= 6) {
+      pk.articles.profile.photos = imgs.slice(0, 3);
+      pk.articles.page.photos = imgs.slice(3, 6);
+      pk.articles.youtube.photos = [];
+      qldtState.statusMsg = `Kho mã này chỉ có ${imgs.length} ảnh (chia Profile 3 + Page 3; YouTube cần bổ sung thêm ảnh trong Rổ hàng chung).`;
+    } else {
+      pk.articles.profile.photos = imgs.slice(0, Math.min(5, imgs.length));
+      pk.articles.page.photos = [];
+      pk.articles.youtube.photos = [];
+      qldtState.statusMsg = `Kho mã này hiện chỉ có ${imgs.length} ảnh — cần bổ sung thêm ảnh vào hồ sơ mã BĐS để đủ 3 bộ không trùng.`;
+    }
+    await save();
+  };
+
+  window.qldtReloadActiveMedia = async () => {
+    const pid = ensureWeeklyPlan(getCurrentWeekStart()).slots[qldtState.activeSlotIndex];
+    if (!pid) return;
+    await loadPropertyKhoMedia(pid, true);
+    render();
+  };
+
+  window.qldtToggleArticlePhoto = async name => {
+    if (!user || busy) return;
+    const p = db.properties.find(x => x.id === ensureWeeklyPlan(getCurrentWeekStart()).slots[qldtState.activeSlotIndex]);
+    if (!p) return;
+    const pk = getPropertyPack(p);
+    const acc = pk.articles[qldtState.activeArticleAccount];
+    const list = Array.isArray(acc.photos) ? [...acc.photos] : [];
+    const i = list.indexOf(name);
+    if (i >= 0) list.splice(i, 1);
+    else {
+      if (list.length >= MAX_PHOTOS) return alert(`Mỗi bài chỉ chọn tối đa ${MAX_PHOTOS} ảnh thực tế (3–5 ảnh).`);
+      list.push(name);
+    }
+    acc.photos = list;
+    await save();
+  };
+
+  window.qldtSaveCurrentArticle = async approveNow => {
+    if (!user || busy) return;
+    const p = db.properties.find(x => x.id === ensureWeeklyPlan(getCurrentWeekStart()).slots[qldtState.activeSlotIndex]);
+    if (!p) return;
+    const pk = getPropertyPack(p);
+    const title = $('qldt-art-title')?.value?.trim() || '';
+    let body = $('qldt-art-body')?.value?.trim() || '';
+    if (body && !body.includes(FIXED_CONTACT)) body += `\n☎️ Liên hệ: ${FIXED_CONTACT}`;
+    pk.articles[qldtState.activeArticleAccount].title = title;
+    pk.articles[qldtState.activeArticleAccount].body = body;
+    if (approveNow) {
+      pk.approved = true;
+      pk.approvedAt = vnNowText();
+    }
+    qldtState.statusMsg = approveNow ? `Đã lưu & duyệt mã ${propertyCodeText(p.propertyCode)}.` : 'Đã lưu bản nháp bài viết.';
+    await save();
+  };
+
+  window.qldtCopyActiveArticle = async () => {
+    const txt = $('qldt-art-body')?.value?.trim() || '';
+    if (!txt) return alert('Chưa có nội dung bài viết.');
+    try { await navigator.clipboard.writeText(txt); qldtState.statusMsg = 'Đã sao chép bài viết.'; render(); } catch {}
+  };
+
+  window.qldtToggleApproveProp = async pid => {
+    if (!user || busy) return;
+    const p = db.properties.find(x => x.id === pid);
+    if (!p) return;
+    const pk = getPropertyPack(p);
+    pk.approved = !pk.approved;
+    pk.approvedAt = pk.approved ? vnNowText() : '';
+    await save();
+  };
+
+  window.qldtApproveAllReadyInWeek = async () => {
+    if (!user || busy) return;
+    const plan = ensureWeeklyPlan(getCurrentWeekStart());
+    let n = 0;
+    for (const pid of plan.slots.filter(Boolean)) {
+      const p = db.properties.find(x => x.id === pid);
+      if (!p) continue;
+      const pk = getPropertyPack(p);
+      if (pk.articles.profile.body && pk.articles.page.body && pk.articles.youtube.body) {
+        pk.approved = true;
+        pk.approvedAt = vnNowText();
+        n++;
+      }
+    }
+    if (!n) return alert('Hãy tạo nội dung 3 bài viết ở Bước 3 trước khi duyệt hàng loạt.');
+    await save();
+  };
+
+  window.qldtSetExportOpt = (key, val) => { qldtState[key] = val; render(); };
+
+  window.qldtDownloadExport = async (kind, format) => {
+    const weekStart = getCurrentWeekStart();
+    const audit = auditWeeklyPack(weekStart);
+    const ready = audit.slotSummaries.filter(s => s.property && s.approved);
+    if (!ready.length) return alert('Chưa có mã nào được duyệt trong tuần này.');
+
+    const statusEl = $('qldt-export-status');
+    const folder = String(qldtState.exportFolder || 'D:\\VSHORTS_NHOBH').replace(/\\+$/, '');
+    const sep = qldtState.exportImageSep === 'newline' ? '\n' : qldtState.exportImageSep === 'pipe' ? ' | ' : '; ';
+    const vshortsHeaders = ['Quận/huyện', 'Xã/phường', 'Tên đường phố', 'diện tích (m2)', 'Số tầng', 'Giá (triệu/m2)', 'Tiêu đề', 'Nội dung', 'Số điện thoại', 'Ảnh', 'Chiều dài', 'Chiều rộng'];
+    const vdbspHeaders = ['Ngày đăng', 'Ca đăng', 'Quận/Huyện', 'Xã/Phường', 'Đường phố', 'Diện tích m²', 'Số tầng', 'Giá (triệu/m²)', 'Tiêu đề', 'Nội dung', 'Điện thoại', 'Ảnh', 'Chiều dài (m)', 'Chiều rộng (m)'];
+
+    const rows = [];
+    const mediaDownloads = []; // { storagePath, zipPath }
+    const isVshorts = kind !== 'vdbsp';
+
+    for (const s of ready) {
+      const p = s.property;
+      const pk = getPropertyPack(p);
+      const code = (propertyCodeText(p.propertyCode) || p.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const ward = (savedLocation(p).ward || p.ward || '').replace(/^(?:Phường|Xã|P\.)\s*/i, '');
+      const street = [p.neighborhood, p.street].filter(Boolean).join(' - ');
+      const area = propertyType(p.type) === 'Chung cư' ? (p.floorArea || p.landArea || '') : (p.landArea || '');
+      const priceCell = computePriceCell(p);
+      const floors = p.floors || p.structure || '';
+
+      if (kind === 'vshorts_articles') {
+        for (const acc of ARTICLE_ACCOUNTS) {
+          const art = pk.articles[acc.key];
+          const photoPaths = (art.photos || []).map((fname, i) => {
+            const ext = (fname.split('.').pop() || 'jpg').toLowerCase();
+            const rel = `Anh/${code}/${acc.key}/${code}_${acc.key}_${String(i + 1).padStart(2, '0')}.${ext}`;
+            mediaDownloads.push({ storagePath: `${user.id}/${p.id}/marketing/${fname}`, zipPath: rel });
+            return `${folder}\\${rel.replace(/\//g, '\\')}`;
+          });
+          rows.push(['TP.Biên Hòa', ward, street, area, floors, priceCell, art.title, art.body, FIXED_PHONE, photoPaths.join(sep), '', p.width || '']);
+        }
+      } else if (kind === 'vshorts_videos') {
+        const vFile = pk.video.cloudFile || '';
+        let vPath = '';
+        if (vFile) {
+          const ext = (vFile.split('.').pop() || 'mp4').toLowerCase();
+          const rel = `Videos/VIDEO_${code}.${ext}`;
+          mediaDownloads.push({ storagePath: `${user.id}/${p.id}/marketing/${vFile}`, zipPath: rel });
+          vPath = `${folder}\\${rel.replace(/\//g, '\\')}`;
+        }
+        rows.push(['TP.Biên Hòa', ward, street, area, floors, priceCell, pk.video.title, pk.video.caption, FIXED_PHONE, vPath, '', p.width || '']);
+      } else {
+        const art = pk.articles.page;
+        const photoPaths = (art.photos || []).map((fname, i) => {
+          const ext = (fname.split('.').pop() || 'jpg').toLowerCase();
+          const rel = `Anh_VDBSP/${code}_${String(i + 1).padStart(2, '0')}.${ext}`;
+          mediaDownloads.push({ storagePath: `${user.id}/${p.id}/marketing/${fname}`, zipPath: rel });
+          return `${folder}\\${rel.replace(/\//g, '\\')}`;
+        });
+        rows.push([s.meta.dateVN, s.meta.shiftLabel, 'TP.Biên Hòa', ward, street, area, floors, priceCell, art.title, art.body, FIXED_PHONE, photoPaths.join(sep), '', p.width || '']);
+      }
+    }
+
+    const headers = isVshorts ? vshortsHeaders : vdbspHeaders;
+    const baseName = `${kind.toUpperCase()}_${weekStart}_${rows.length}dong`;
 
     if (format === 'csv') {
-      downloadFile(buildStudioCsv(headers, cellsList), 'text/csv;charset=utf-8', `${baseName}.csv`);
-      if (statusEl) statusEl.textContent = `Đã tải ${baseName}.csv (${rows.length} tin).`;
-      return;
-    }
-    const xlsxParts = buildStudioXlsx(headers, cellsList, psState.exportTarget);
-    if (format === 'xlsx') {
-      downloadFile(xlsxParts, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `${baseName}.xlsx`);
-      if (statusEl) statusEl.textContent = `Đã tải ${baseName}.xlsx (${rows.length} tin).`;
+      downloadFile(buildCsvParts(headers, rows), 'text/csv;charset=utf-8', `${baseName}.csv`);
+      if (statusEl) statusEl.textContent = `Đã tải ${baseName}.csv (${rows.length} dòng).`;
       return;
     }
 
-    // ZIP: Excel + real selected 3-5 photos per property from Supabase Storage
-    if (statusEl) statusEl.textContent = 'Đang đóng gói Excel và ảnh thực tế từ kho…';
+    const xlsxParts = buildXlsxParts(`QUẢN LÝ ĐĂNG TIN – ${kind.toUpperCase()} · TUẦN ${weekStart}`, headers, rows, isVshorts);
+    if (format === 'xlsx') {
+      downloadFile(xlsxParts, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `${baseName}.xlsx`);
+      if (statusEl) statusEl.textContent = `Đã tải ${baseName}.xlsx (${rows.length} dòng).`;
+      return;
+    }
+
+    if (statusEl) statusEl.textContent = 'Đang tải ảnh/video từ Kho Hàng BĐS (Supabase) và đóng gói ZIP…';
     try {
       const storage = client.storage.from(mediaBucket);
       const filesMap = new Map();
-      const xlsxBytes = new Uint8Array(await new Blob(xlsxParts).arrayBuffer());
-      filesMap.set(`${baseName}.xlsx`, xlsxBytes);
-      let downloaded = 0;
-      for (const r of rows) {
-        for (let i = 0; i < r.photos.length; i++) {
-          const fname = r.photos[i];
-          const ext = (fname.split('.').pop() || 'jpg').toLowerCase();
-          const { data } = await storage.download(`${user.id}/${r.property.id}/marketing/${fname}`);
-          if (data) {
-            filesMap.set(`Anh/${r.codeClean}_${String(i + 1).padStart(2, '0')}.${ext}`, new Uint8Array(await data.arrayBuffer()));
-            downloaded++;
-          }
+      filesMap.set(`${baseName}.xlsx`, new Uint8Array(await new Blob(xlsxParts).arrayBuffer()));
+      let okCnt = 0;
+      for (const m of mediaDownloads) {
+        const { data } = await storage.download(m.storagePath);
+        if (data) {
+          filesMap.set(m.zipPath, new Uint8Array(await data.arrayBuffer()));
+          okCnt++;
         }
       }
-      const zipParts = zipFiles(filesMap);
-      downloadFile(zipParts, 'application/zip', `${baseName}.zip`);
-      if (statusEl) statusEl.textContent = `Đã xuất ${baseName}.zip gồm Excel (${rows.length} tin) + ${downloaded} ảnh thực tế.`;
+      downloadFile(zipFiles(filesMap), 'application/zip', `${baseName}.zip`);
+      if (statusEl) statusEl.textContent = `Đã xuất ${baseName}.zip gồm Excel (${rows.length} dòng) + ${okCnt} tệp ảnh/video từ Kho Hàng.`;
     } catch (err) {
-      if (statusEl) statusEl.textContent = 'Lỗi tạo ZIP: ' + err.message;
+      if (statusEl) statusEl.textContent = 'Lỗi đóng gói ZIP: ' + err.message;
     }
   };
 
-  // Expose helper for Video Studio reuse
-  window.psHelpers = {
+  window.qldtDownloadMarkdownBrief = () => {
+    const weekStart = getCurrentWeekStart();
+    const audit = auditWeeklyPack(weekStart);
+    const out = [`# TỔNG HỢP CHỜ ĐĂNG TIN TUẦN ${formatDDMMYYYY(weekStart)} – ${formatDDMMYYYY(addDaysYmd(weekStart, 5))}`, `Liên hệ cố định: ${FIXED_CONTACT}`, ''];
+    for (const s of audit.slotSummaries) {
+      if (!s.property) continue;
+      const p = s.property;
+      const pk = getPropertyPack(p);
+      out.push(`## ${s.meta.weekday} ${s.meta.dateVN} · ${s.meta.shiftLabel} — Mã ${propertyCodeText(p.propertyCode)}`);
+      for (const acc of ARTICLE_ACCOUNTS) {
+        const a = pk.articles[acc.key];
+        out.push(`### ${acc.label} (${(a.photos || []).length} ảnh: ${(a.photos || []).join(', ')})`);
+        out.push(a.body || '(Chưa soạn)', '');
+      }
+      out.push(`### Video 4 nền tảng (Reel / Thước Phim / Short / TikTok) · File kho: ${pk.video.cloudFile || 'Chưa dựng'}`);
+      out.push(pk.video.caption || '', '', pk.video.script || '', '---', '');
+    }
+    downloadFile(['\uFEFF' + out.join('\n')], 'text/markdown;charset=utf-8', `TongHop_ChoDang_${weekStart}.md`);
+  };
+
+  // Expose helpers for embedded Video Studio
+  window.qldtHelpers = {
     FIXED_CONTACT,
-    inferFormGroup,
-    propertyToDraftForm,
-    buildBienHoaDrafts,
-    loadPropertyMarketingPhotos,
-    formatShortPrice,
-    splitLines,
-    vnNowText,
+    VIDEO_PLATFORMS,
+    getPropertyPack,
+    formatPriceShortFromKho,
+    generateKhoContentForProperty,
+    loadPropertyKhoMedia,
   };
 })();
