@@ -17,6 +17,7 @@
     ratio: '9:16',
     secPerSlide: 3.2,
     selectedImageNames: [],
+    selectedVideoNames: [],
     selectionInitialized: false,
     rendering: false,
     previewPlaying: false,
@@ -204,6 +205,7 @@
     if (vsState.propertyId !== prop.id) {
       vsState.propertyId = prop.id;
       vsState.selectedImageNames = [];
+      vsState.selectedVideoNames = [];
       vsState.selectionInitialized = false;
       vsState.lastBlob = null;
       if (vsState.lastUrl) { URL.revokeObjectURL(vsState.lastUrl); vsState.lastUrl = ''; }
@@ -298,6 +300,50 @@
     catch { alert('Không thể sao chép tự động. Hãy chọn và sao chép nội dung form.'); }
   };
 
+  window.vsToggleBridgeVideo = index => {
+    const name = latestContext?.media.videos?.[index]?.name;
+    if (!name) return;
+    const idx = vsState.selectedVideoNames.indexOf(name);
+    if (idx >= 0) vsState.selectedVideoNames.splice(idx, 1);
+    else vsState.selectedVideoNames.push(name);
+    render();
+  };
+
+  window.vsStageForHomeTour = async () => {
+    if (!latestContext || vsState.rendering) return;
+    const {prop, pack} = latestContext;
+    const selectedImages = [...vsState.selectedImageNames];
+    const selectedVideos = [...vsState.selectedVideoNames];
+    if (!selectedImages.length && !selectedVideos.length) return alert('Hãy chọn ít nhất một ảnh hoặc video của căn này.');
+    try {
+      vsState.rendering = true;
+      vsState.statusText = 'Đang chuyển thông tin và tệp sang máy…';
+      render();
+      const media = await window.qldtHelpers.loadPropertyKhoMedia(prop.id, true);
+      const files = [...selectedImages.map(name => media.images.find(x => x.name === name)),
+        ...selectedVideos.map(name => media.videos.find(x => x.name === name))];
+      if (files.some(x => !x?.signedUrl)) throw Error('Có tệp không còn trong kho; hãy tải lại và chọn lại.');
+      if (files.length > 30) throw Error('Chọn tối đa 30 tệp.');
+      const form = new FormData();
+      form.append('brief', JSON.stringify(formData(prop, media, pack)));
+      let total = 0;
+      for (const item of files) {
+        const response = await fetch(item.signedUrl);
+        if (!response.ok) throw Error(`Không tải được tệp ${item.name}.`);
+        const blob = await response.blob();
+        total += blob.size;
+        if (total > 240 * 1024 * 1024) throw Error('Tổng tệp vượt quá 240 MB.');
+        form.append('media', blob, item.name);
+      }
+      const response = await fetch('http://127.0.0.1:45810/stage', {method:'POST', headers:{'X-Kho-Video':'1'}, body:form});
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || 'Cầu nối không nhận được dữ liệu.');
+      vsState.statusText = result.message;
+    } catch (error) {
+      vsState.statusText = `Chưa chuyển được dữ liệu: ${error.message}. Kiểm tra cầu nối đang chạy trên máy này.`;
+    } finally { vsState.rendering = false; render(); }
+  };
+
   window.videoStudioEmbeddedView = (prop, media, pack) => {
     syncSelectionForProp(prop, media);
     latestContext = { prop, media, pack };
@@ -318,6 +364,8 @@
             <div class="property-fields">${briefFields.map(([key,label]) => `<label>${esc(label)}<textarea rows="2" oninput="vsBriefChange('${key}',this.value)">${esc(extra[key] || '')}</textarea></label>`).join('')}</div>
             <div class="toolbar"><button type="button" onclick="vsSaveBrief()">Lưu thông tin bổ sung</button><button type="button" onclick="vsCopyBrief()">Sao chép form tạo video</button></div>
             <p class="muted">Tạo video bản đồ cần trợ lý và dự án video trên máy; nút xuất bên dưới vẫn dựng video ảnh của kho.</p>
+            <div>${cloudVideos.map((v,i) => `<label><input type="checkbox" ${vsState.selectedVideoNames.includes(v.name) ? 'checked' : ''} onchange="vsToggleBridgeVideo(${i})"> ${esc(v.name)}</label>`).join('')}</div>
+            <button type="button" onclick="vsStageForHomeTour()" ${vsState.rendering ? 'disabled' : ''}>Chuyển form và tệp đã chọn sang máy</button>
           </fieldset>
           <fieldset>
             <legend>1. Video sẵn có trong Kho Hàng BĐS của mã này</legend>
