@@ -17,6 +17,7 @@
     ratio: '9:16',
     secPerSlide: 3.2,
     selectedImageNames: [],
+    selectionInitialized: false,
     rendering: false,
     previewPlaying: false,
     progressPct: 0,
@@ -202,10 +203,15 @@
   function syncSelectionForProp(prop, media) {
     if (vsState.propertyId !== prop.id) {
       vsState.propertyId = prop.id;
-      vsState.selectedImageNames = media.images.slice(0, 5).map(x => x.name);
+      vsState.selectedImageNames = [];
+      vsState.selectionInitialized = false;
       vsState.lastBlob = null;
       if (vsState.lastUrl) { URL.revokeObjectURL(vsState.lastUrl); vsState.lastUrl = ''; }
       vsState.statusText = '';
+    }
+    if (!vsState.selectionInitialized && media.images.length) {
+      vsState.selectedImageNames = media.images.slice(0, 5).map(x => x.name);
+      vsState.selectionInitialized = true;
     }
   }
 
