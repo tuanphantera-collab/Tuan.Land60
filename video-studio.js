@@ -211,15 +211,108 @@
 
   let latestContext = null;
 
+  // Keep supplemental form edits per property while the studio re-renders.
+  const briefDrafts = new Map();
+  const briefFields = [
+    ['mapNote', 'Ghim Google Maps / tọa độ bổ sung'],
+    ['dimensions', 'Chiều dài / kích thước bổ sung'],
+    ['amenities', 'Trường học, chợ và tiện ích cần nhắc'],
+    ['potential', 'Tiềm năng sử dụng'],
+    ['notes', 'Yêu cầu riêng, hook hoặc cảnh cần giữ'],
+  ];
+
+  function formData(prop, media, pack) {
+    const extra = briefDrafts.get(prop.id) || pack.video.homeTourBrief || {};
+    const point = typeof mapCoordinates === 'function' && mapCoordinates(prop.mapLocation?.lat, prop.mapLocation?.lng);
+    const features = [prop.structure, prop.condition,
+      prop.bedrooms ? `${prop.bedrooms} phòng ngủ` : '',
+      prop.bathrooms ? `${prop.bathrooms} WC` : '',
+      ...(Array.isArray(prop.layoutOptions) ? prop.layoutOptions.map(k => ({hasCarYard:'Sân xe hơi',hasMotorbikeYard:'Sân xe máy',hasRoofTerrace:'Sân thượng',hasLivingRoom:'Phòng khách'})[k] || '').filter(Boolean) : [])].filter(Boolean).join(' · ');
+    const location = typeof savedLocation === 'function' ? savedLocation(prop) : {};
+    return {
+      'Mã BĐS': propertyCodeText(prop.propertyCode) || prop.name || '',
+      'Loại BĐS': propertyType(prop.type) || '',
+      'Địa chỉ': [prop.neighborhood, prop.street, location.ward, location.province].filter(Boolean).join(', '),
+      'Ghim Google Maps': point ? `${point.lat}, ${point.lng}` : (extra.mapNote || ''),
+      'Giá bán': window.qldtHelpers?.formatPriceShortFromKho(prop) || '',
+      'Diện tích (m²)': prop.landArea || prop.floorArea || '',
+      'Ngang (m)': prop.width || '',
+      'Kích thước bổ sung': extra.dimensions || '',
+      'Pháp lý': prop.legal || '',
+      'Hướng': prop.direction || '',
+      'Đường trước nhà': [prop.roadWidth ? `${prop.roadWidth} m` : '', prop.roadAccess, prop.roadConnection].filter(Boolean).join(' · '),
+      'Hiện trạng': features,
+      'Vị trí và tiện ích': [prop.publicAmenities, extra.amenities].filter(Boolean).join('\n'),
+      'Tiềm năng sử dụng': extra.potential || '',
+      'Yêu cầu khác': extra.notes || '',
+      'Liên hệ': window.qldtHelpers?.FIXED_CONTACT || '',
+      'Ảnh trong kho': (media.images || []).map(x => x.name).join(', '),
+      'Video trong kho': (media.videos || []).map(x => x.name).join(', '),
+    };
+  }
+
+  function briefMissing(data) {
+    const keys = ['Ghim Google Maps', 'Giá bán', 'Diện tích (m²)', 'Ngang (m)', 'Pháp lý', 'Hướng', 'Đường trước nhà', 'Hiện trạng', 'Vị trí và tiện ích', 'Tiềm năng sử dụng'];
+    const missing = keys.filter(key => !String(data[key] ?? '').trim());
+    if (!data['Ảnh trong kho'] && !data['Video trong kho']) missing.push('Ảnh hoặc video thực tế');
+    return missing;
+  }
+
+  window.vsBriefChange = (key, value) => {
+    if (!latestContext) return;
+    const {prop, pack} = latestContext;
+    const draft = briefDrafts.get(prop.id) || {...(pack.video.homeTourBrief || {})};
+    draft[key] = value;
+    briefDrafts.set(prop.id, draft);
+    const el = $('vs-brief-missing');
+    if (el) {
+      const missing = briefMissing(formData(prop, latestContext.media, pack));
+      el.textContent = missing.length ? `Cần bổ sung / xác nhận: ${missing.join(', ')}.` : 'Đã có các thông tin chính để chuẩn bị video.';
+    }
+  };
+
+  window.vsSaveBrief = async () => {
+    if (!latestContext || !user || busy) return;
+    const {prop, pack} = latestContext;
+    pack.video.homeTourBrief = {...(briefDrafts.get(prop.id) || pack.video.homeTourBrief || {})};
+    const ok = await save();
+    if (ok) { briefDrafts.delete(prop.id); vsState.statusText = 'Đã lưu thông tin bổ sung cho video.'; render(); }
+  };
+
+  window.vsCopyBrief = async () => {
+    if (!latestContext) return;
+    const data = formData(latestContext.prop, latestContext.media, latestContext.pack);
+    const missing = briefMissing(data);
+    const text = ['$video-bds-kho-hang Tạo video theo thông tin dưới đây.', '',
+      ...Object.entries(data).map(([k,v]) => `${k}: ${v || '[Chưa có]'}`), '',
+      `Thông tin cần bổ sung / xác nhận: ${missing.join(', ') || 'Không'}.`,
+      'Ảnh/video được liệt kê theo tên trong Kho Hàng BĐS; cần cung cấp tệp cho dự án video nếu dự án chưa có quyền truy cập kho.'
+    ].join('\n');
+    try { await navigator.clipboard.writeText(text); vsState.statusText = 'Đã sao chép form để gửi cho trợ lý tạo video.'; render(); }
+    catch { alert('Không thể sao chép tự động. Hãy chọn và sao chép nội dung form.'); }
+  };
+
   window.videoStudioEmbeddedView = (prop, media, pack) => {
     syncSelectionForProp(prop, media);
     latestContext = { prop, media, pack };
     const ratioObj = RATIOS[vsState.ratio] || RATIOS['9:16'];
     const cloudVideos = media.videos || [];
+    const data = formData(prop, media, pack);
+    const missing = briefMissing(data);
+    const extra = briefDrafts.get(prop.id) || pack.video.homeTourBrief || {};
 
     return `
       <div class="vs-layout">
         <div class="vs-controls">
+          <fieldset>
+            <legend>Form video bản đồ &amp; cảnh nhà</legend>
+            <p class="muted">Tự lấy thông tin và tên ảnh/video của mã đang chọn từ kho. Bổ sung các mục còn thiếu, sau đó sao chép form gửi cho trợ lý tạo video.</p>
+            <p class="orange" id="vs-brief-missing" role="status">${esc(missing.length ? `Cần bổ sung / xác nhận: ${missing.join(', ')}.` : 'Đã có các thông tin chính để chuẩn bị video.')}</p>
+            <div class="property-fields">${Object.entries(data).filter(([k]) => !['Kích thước bổ sung', 'Tiềm năng sử dụng', 'Yêu cầu khác'].includes(k)).map(([k,v]) => `<label>${esc(k)}<textarea rows="2" readonly>${esc(String(v || 'Chưa có'))}</textarea></label>`).join('')}</div>
+            <div class="property-fields">${briefFields.map(([key,label]) => `<label>${esc(label)}<textarea rows="2" oninput="vsBriefChange('${key}',this.value)">${esc(extra[key] || '')}</textarea></label>`).join('')}</div>
+            <div class="toolbar"><button type="button" onclick="vsSaveBrief()">Lưu thông tin bổ sung</button><button type="button" onclick="vsCopyBrief()">Sao chép form tạo video</button></div>
+            <p class="muted">Tạo video bản đồ cần trợ lý và dự án video trên máy; nút xuất bên dưới vẫn dựng video ảnh của kho.</p>
+          </fieldset>
           <fieldset>
             <legend>1. Video sẵn có trong Kho Hàng BĐS của mã này</legend>
             ${cloudVideos.length === 0
@@ -451,3 +544,4 @@
     if (vsState.lastBlob) downloadFile([vsState.lastBlob], vsState.lastBlob.type || 'video/webm', vsState.lastName);
   };
 })();
+
