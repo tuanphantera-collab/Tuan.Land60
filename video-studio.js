@@ -214,7 +214,8 @@
       vsState.statusText = '';
     }
     if (!vsState.selectionInitialized && media.images.length) {
-      vsState.selectedImageNames = media.images.slice(0, 5).map(x => x.name);
+      const originals=media.images.filter(x => !/_bak_/i.test(x.name));
+      vsState.selectedImageNames = (originals.length ? originals : media.images).slice(0, 5).map(x => x.name);
       vsState.selectionInitialized = true;
     }
   }
