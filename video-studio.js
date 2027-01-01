@@ -372,6 +372,7 @@
       if(!current) throw Error('Không tìm thấy hồ sơ để liên kết video; tệp đã được tải lên thư mục của mã này.');
       const currentPack=window.qldtHelpers.getPropertyPack(current);
       currentPack.video.cloudFile=fname;
+      if (status.narration) currentPack.video.homeTourNarration=status.narration;
       if (status.attribution) {
         currentPack.video.mapAttribution=status.attribution;
         if (!String(currentPack.video.caption || '').includes(status.attribution)) currentPack.video.caption=[currentPack.video.caption,status.attribution].filter(Boolean).join('\n\n');
@@ -410,6 +411,7 @@
             <label><input type="checkbox" ${vsState.providerConsent?'checked':''} onchange="vsStateProviderConsent(this.checked)"> Tôi đồng ý gửi lời giới thiệu và thông tin liên hệ tới Google Gemini để tạo giọng đọc, và gửi âm thanh tới Groq để tạo phụ đề cho video này.</label>
             <button type="button" onclick="vsStageForHomeTour()" ${vsState.rendering ? 'disabled' : ''}>Tạo video bản đồ trên máy và lưu vào kho</button>
             <p id="vs-bridge-status" class="muted" role="status">${esc(vsState.statusText || '')}</p>
+            ${pack.video.homeTourNarration ? `<label>Lời đọc video bản đồ<textarea rows="6" readonly>${esc(pack.video.homeTourNarration)}</textarea></label>` : ''}
           </fieldset>
           <fieldset>
             <legend>1. Video sẵn có trong Kho Hàng BĐS của mã này</legend>
@@ -452,7 +454,7 @@
             <legend>3. Caption & Kịch bản lời đọc (Reel · Thước Phim · Short · TikTok)</legend>
             <label>Tiêu đề Video<input id="vs-vid-title" value="${esc(pack.video.title)}"></label>
             <label>Caption đăng 4 nền tảng<textarea id="vs-vid-caption" rows="4">${esc(pack.video.caption)}</textarea></label>
-            <label>Kịch bản lời đọc 20s<textarea id="vs-vid-script" rows="4">${esc(pack.video.script)}</textarea></label>
+            <label>Kịch bản lời đọc 20s cho video ảnh<textarea id="vs-vid-script" rows="4">${esc(pack.video.script)}</textarea></label>
             <div class="toolbar">
               <button type="button" onclick="vsSaveVideoMeta('${esc(prop.id)}')">Lưu Caption & Kịch bản</button>
             </div>
