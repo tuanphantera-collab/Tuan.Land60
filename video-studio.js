@@ -19,6 +19,7 @@
     selectedImageNames: [],
     selectedVideoNames: [],
     selectionInitialized: false,
+    providerConsent: false,
     rendering: false,
     previewPlaying: false,
     progressPct: 0,
@@ -207,6 +208,7 @@
       vsState.selectedImageNames = [];
       vsState.selectedVideoNames = [];
       vsState.selectionInitialized = false;
+      vsState.providerConsent = false;
       vsState.lastBlob = null;
       if (vsState.lastUrl) { URL.revokeObjectURL(vsState.lastUrl); vsState.lastUrl = ''; }
       vsState.statusText = '';
@@ -243,7 +245,7 @@
       'Địa chỉ': [prop.neighborhood, prop.street, location.ward, location.province].filter(Boolean).join(', '),
       'Ghim Google Maps': point ? `${point.lat}, ${point.lng}` : (extra.mapNote || ''),
       'Giá bán': window.qldtHelpers?.formatPriceShortFromKho(prop) || '',
-      'Diện tích (m²)': prop.landArea || prop.floorArea || '',
+      'Diện tích (m²)': propertyType(prop.type) === 'Chung cư' ? (prop.floorArea || prop.landArea || '') : (prop.landArea || ''),
       'Ngang (m)': prop.width || '',
       'Kích thước bổ sung': extra.dimensions || '',
       'Pháp lý': prop.legal || '',
@@ -308,13 +310,19 @@
     else vsState.selectedVideoNames.push(name);
     render();
   };
+  window.vsStateProviderConsent = value => { vsState.providerConsent = value === true; };
 
   window.vsStageForHomeTour = async () => {
     if (!latestContext || vsState.rendering) return;
     const {prop, pack} = latestContext;
+    const accountId = user?.id;
+    if (!accountId) return alert('Hãy đăng nhập kho hàng.');
+    if (!vsState.providerConsent) return alert('Vui lòng xác nhận đồng ý gửi lời đọc tới Gemini và âm thanh tới Groq để tạo video.');
+    if (!/^\s*-?\d{1,2}(?:\.\d+)?,\s*-?\d{1,3}(?:\.\d+)?\s*$/.test(formData(prop,latestContext.media,pack)['Ghim Google Maps'])) return alert('Cần ghim vị trí hoặc nhập tọa độ dạng vĩ độ, kinh độ.');
     const selectedImages = [...vsState.selectedImageNames];
     const selectedVideos = [...vsState.selectedVideoNames];
     if (!selectedImages.length && !selectedVideos.length) return alert('Hãy chọn ít nhất một ảnh hoặc video của căn này.');
+    if (selectedImages.length + selectedVideos.length > 8) return alert('Chọn tối đa 8 ảnh và video để mỗi cảnh có đủ thời gian hiển thị.');
     try {
       vsState.rendering = true;
       vsState.statusText = 'Đang chuyển thông tin và tệp sang máy…';
@@ -326,6 +334,7 @@
       if (files.length > 30) throw Error('Chọn tối đa 30 tệp.');
       const form = new FormData();
       form.append('brief', JSON.stringify(formData(prop, media, pack)));
+      form.append('providerConsent', 'yes');
       let total = 0;
       for (const item of files) {
         const response = await fetch(item.signedUrl);
@@ -339,9 +348,41 @@
       const result = await response.json();
       if (!response.ok) throw Error(result.error || 'Cầu nối không nhận được dữ liệu.');
       vsState.statusText = result.message;
+      let status;
+      for (;;) {
+        await new Promise(resolve=>setTimeout(resolve, 3000));
+        const poll=await fetch(`http://127.0.0.1:45810/jobs/${result.id}`,{headers:{'X-Kho-Video':'1'}});
+        status=await poll.json();
+        if(!poll.ok) throw Error(status.error || 'Không đọc được tiến độ.');
+        vsState.statusText=status.message || 'Đang dựng video…';
+        const el=$('vs-bridge-status'); if(el) el.textContent=vsState.statusText;
+        if(status.state==='failed') throw Error(status.message || 'Dựng video thất bại.');
+        if(status.state==='ready') break;
+      }
+      if (!user || user.id !== accountId) throw Error('Phiên đăng nhập đã đổi; video vẫn còn trên máy, chưa lưu vào kho.');
+      const videoResponse=await fetch(`http://127.0.0.1:45810/jobs/${result.id}/video`,{headers:{'X-Kho-Video':'1'}});
+      if(!videoResponse.ok) throw Error('Không lấy được video đã dựng từ máy.');
+      const blob=await videoResponse.blob();
+      const code=(propertyCodeText(prop.propertyCode)||'BDS').replace(/[^a-zA-Z0-9_-]/g,'_');
+      const fname=`VIDEO_BANDO_${code}_${Date.now()}.mp4`;
+      const {error}=await client.storage.from(mediaBucket).upload(`${accountId}/${prop.id}/marketing/${fname}`,blob,{contentType:'video/mp4',upsert:false});
+      if(error) throw Error('Không lưu được video vào kho: '+error.message);
+      const current=db.properties.find(x=>x.id===prop.id);
+      if(!current) throw Error('Không tìm thấy hồ sơ để liên kết video; tệp đã được tải lên thư mục của mã này.');
+      const currentPack=window.qldtHelpers.getPropertyPack(current);
+      currentPack.video.cloudFile=fname;
+      if (status.attribution) {
+        currentPack.video.mapAttribution=status.attribution;
+        if (!String(currentPack.video.caption || '').includes(status.attribution)) currentPack.video.caption=[currentPack.video.caption,status.attribution].filter(Boolean).join('\n\n');
+      }
+      if (briefDrafts.has(prop.id)) currentPack.video.homeTourBrief={...briefDrafts.get(prop.id)};
+      await window.qldtHelpers.loadPropertyKhoMedia(prop.id,true);
+      if(!await save()) throw Error('Tệp đã tải lên nhưng chưa liên kết được vào hồ sơ.');
+      briefDrafts.delete(prop.id);
+      vsState.statusText=`Đã tạo và lưu ${fname} vào kho của mã ${code}.`;
     } catch (error) {
-      vsState.statusText = `Chưa chuyển được dữ liệu: ${error.message}. Kiểm tra cầu nối đang chạy trên máy này.`;
-    } finally { vsState.rendering = false; render(); }
+      vsState.statusText = `Chưa hoàn tất video: ${error.message}`;
+    } finally { vsState.rendering = false; vsState.providerConsent = false; render(); }
   };
 
   window.videoStudioEmbeddedView = (prop, media, pack) => {
@@ -363,9 +404,11 @@
             <div class="property-fields">${Object.entries(data).filter(([k]) => !['Kích thước bổ sung', 'Tiềm năng sử dụng', 'Yêu cầu khác'].includes(k)).map(([k,v]) => `<label>${esc(k)}<textarea rows="2" readonly>${esc(String(v || 'Chưa có'))}</textarea></label>`).join('')}</div>
             <div class="property-fields">${briefFields.map(([key,label]) => `<label>${esc(label)}<textarea rows="2" oninput="vsBriefChange('${key}',this.value)">${esc(extra[key] || '')}</textarea></label>`).join('')}</div>
             <div class="toolbar"><button type="button" onclick="vsSaveBrief()">Lưu thông tin bổ sung</button><button type="button" onclick="vsCopyBrief()">Sao chép form tạo video</button></div>
-            <p class="muted">Tạo video bản đồ cần trợ lý và dự án video trên máy; nút xuất bên dưới vẫn dựng video ảnh của kho.</p>
+            <p class="muted">Bộ dựng chạy trên máy này. Hãy giữ trang mở đến khi video được lưu vào kho.</p>
             <div>${cloudVideos.map((v,i) => `<label><input type="checkbox" ${vsState.selectedVideoNames.includes(v.name) ? 'checked' : ''} onchange="vsToggleBridgeVideo(${i})"> ${esc(v.name)}</label>`).join('')}</div>
-            <button type="button" onclick="vsStageForHomeTour()" ${vsState.rendering ? 'disabled' : ''}>Chuyển form và tệp đã chọn sang máy</button>
+            <label><input type="checkbox" ${vsState.providerConsent?'checked':''} onchange="vsStateProviderConsent(this.checked)"> Tôi đồng ý gửi lời giới thiệu và thông tin liên hệ tới Google Gemini để tạo giọng đọc, và gửi âm thanh tới Groq để tạo phụ đề cho video này.</label>
+            <button type="button" onclick="vsStageForHomeTour()" ${vsState.rendering ? 'disabled' : ''}>Tạo video bản đồ trên máy và lưu vào kho</button>
+            <p id="vs-bridge-status" class="muted" role="status">${esc(vsState.statusText || '')}</p>
           </fieldset>
           <fieldset>
             <legend>1. Video sẵn có trong Kho Hàng BĐS của mã này</legend>
